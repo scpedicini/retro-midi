@@ -1,5 +1,22 @@
+# Build output
 .build/
 build/
-tmp/
-ThirdParty/libADLMIDI/
 cmake-config.log
+
+# Fetched and built by build.sh
+ThirdParty/libADLMIDI/
+
+# Scratch (test renders, review logs)
+tmp/
+
+# SwiftPM / Xcode
+.swiftpm/
+*.xcodeproj/
+xcuserdata/
+DerivedData/
+
+# macOS
+.DS_Store
+
+# Local tool settings
+.claude/settings.local.json
