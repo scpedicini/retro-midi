@@ -1,0 +1,5 @@
+.build/
+build/
+tmp/
+ThirdParty/libADLMIDI/
+cmake-config.log

@@ -1,0 +1,451 @@
+import AVFoundation
+import CryptoKit
+
+/// Pulls audio from the current Renderer on Core Audio's thread.
+final class AudioOut {
+    static let sampleRate: Double = 44100
+
+    private let engine = AVAudioEngine()
+    private var node: AVAudioSourceNode!
+    private let lock = NSLock()
+    private var renderer: Renderer?
+    private var playing = false
+    private var finished = false
+    private var started = false
+    private var cheap = false
+
+    init() {
+        let fmt = AVAudioFormat(standardFormatWithSampleRate: Self.sampleRate, channels: 2)!
+        node = AVAudioSourceNode(format: fmt) { [unowned self] isSilence, _, frameCount, abl -> OSStatus in
+            let bufs = UnsafeMutableAudioBufferListPointer(abl)
+            let n = Int(frameCount)
+            guard bufs.count >= 2,
+                  let l = bufs[0].mData?.assumingMemoryBound(to: Float.self),
+                  let r = bufs[1].mData?.assumingMemoryBound(to: Float.self) else { return noErr }
+            self.lock.lock()
+            if self.playing, let rd = self.renderer {
+                rd.cheapSpeakers = self.cheap
+                if rd.render(l, r, frames: n) == 0 {
+                    self.playing = false
+                    self.finished = true
+                }
+            } else {
+                l.update(repeating: 0, count: n)
+                r.update(repeating: 0, count: n)
+                isSilence.pointee = true
+            }
+            self.lock.unlock()
+            return noErr
+        }
+        engine.attach(node)
+        engine.connect(node, to: engine.mainMixerNode, format: fmt)
+        NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
+            guard let self, self.started else { return }
+            try? self.engine.start()   // output device changed (headphones etc.)
+        }
+    }
+
+    func setMuted(_ muted: Bool) { engine.mainMixerNode.outputVolume = muted ? 0 : 1 }
+
+    func start() throws {
+        if !started {
+            try engine.start()
+            started = true
+        }
+    }
+
+    func swap(_ r: Renderer?, playing p: Bool) {
+        lock.lock()
+        let old = renderer
+        renderer = r
+        playing = p && r != nil
+        finished = false
+        lock.unlock()
+        _ = old   // released here, off the audio thread
+    }
+
+    var hasRenderer: Bool { lock.lock(); defer { lock.unlock() }; return renderer != nil }
+
+    func setPlaying(_ p: Bool) { lock.lock(); playing = p && renderer != nil; lock.unlock() }
+    func setCheapSpeakers(_ on: Bool) { lock.lock(); cheap = on; lock.unlock() }
+
+    func withRenderer<T>(_ body: (Renderer?) -> T) -> T {
+        lock.lock(); defer { lock.unlock() }
+        return body(renderer)
+    }
+
+    /// Seeks under the lock. If the song had just finished, the seek wins: the flag is cleared
+    /// and playback resumes when the user was playing.
+    func seek(to seconds: Double, resume: Bool) {
+        lock.lock(); defer { lock.unlock() }
+        guard let r = renderer else { return }
+        r.engine.seek(to: seconds)
+        finished = false
+        if resume { playing = true }
+    }
+
+    func takeFinished() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        let f = finished
+        finished = false
+        return f
+    }
+}
+
+/// App state: the loaded file, the chosen hardware, and transport.
+final class PlayerModel {
+    enum State { case empty, stopped, playing, paused }
+
+    private(set) var state: State = .empty
+    private(set) var midi: MIDIFile?
+    private(set) var fileURL: URL?
+    private(set) var profile: Profile
+    private(set) var mapper: MapperMode
+    private(set) var cheapSpeakers: Bool
+    private(set) var flashText: String?
+    private var flashUntil = Date.distantPast
+    private lazy var out = AudioOut()
+
+    /// A song's level depends on which hardware plays it and which channels the mapper keeps.
+    private struct LevelKey: Hashable { let profile: Profile; let mapper: MapperMode }
+    private let scanner = LevelScanner()
+    private var peaks: [LevelKey: Float] = [:]              // measured for the loaded file
+    private var scans: [LevelKey: LevelScanner.Job] = [:]   // measurements still running
+    private var unmeasurable: Set<LevelKey> = []            // failed in the background; retried when wanted
+    private var fileDigest: String?
+    private var announced: LevelKey?                        // the turned-down notice was shown for this
+    /// Levels are remembered between launches; --selftest turns this off to exercise measuring.
+    var remembersLevels = true
+    private static let scanningText = "Checking the song's level..."
+    private static let loweredText = "Volume lowered"
+
+    init() {
+        let d = UserDefaults.standard
+        profile = Profile(rawValue: d.integer(forKey: "profile")) ?? .win31
+        mapper = MapperMode(rawValue: d.integer(forKey: "mapper")) ?? .auto
+        cheapSpeakers = d.bool(forKey: "cheapSpeakers")
+    }
+
+    var fileName: String? { fileURL?.lastPathComponent.uppercased() }
+    var duration: Double {
+        guard midi != nil else { return 0 }
+        return out.withRenderer { $0?.engine.duration } ?? midi?.duration ?? 0
+    }
+    var position: Double {
+        guard midi != nil else { return 0 }
+        return out.withRenderer { $0?.engine.position } ?? pausedAt
+    }
+    private var pausedAt: Double = 0
+
+    var resolvedMapper: MapperMode? { midi?.resolve(mapper, for: profile) }
+
+    var statusText: String? { Date() < flashUntil ? flashText : nil }
+
+    func flash(_ text: String, seconds: Double = 4) {
+        flashText = text
+        flashUntil = Date().addingTimeInterval(seconds)
+    }
+
+    // MARK: Loading
+
+    func open(_ url: URL) {
+        do {
+            let data = try Data(contentsOf: url)
+            let m = try MIDIFile(data: data)
+            midi = m
+            fileURL = url
+            fileDigest = SHA256.hash(data: data).prefix(12).map { String(format: "%02x", $0) }.joined()
+            announced = nil
+            forgetLevels { _ in true }
+            rebuild(at: 0, then: .playing)
+        } catch {
+            flash("Can't open \(url.lastPathComponent): \(error)")
+        }
+    }
+
+    /// Silences output but keeps the render callback running (for --selftest).
+    func muteForTest() { out.setMuted(true) }
+
+    /// Parses a file without touching audio (used for UI snapshots).
+    func loadForPreview(_ url: URL) throws {
+        midi = try MIDIFile(data: Data(contentsOf: url))
+        fileURL = url
+        state = .stopped
+    }
+
+    private func levelKey(_ m: MIDIFile) -> LevelKey {
+        LevelKey(profile: profile, mapper: m.resolve(mapper, for: profile))
+    }
+
+    /// Where this song's level is kept between launches. The Windows 98 level also depends on
+    /// which sound font is installed.
+    private func storeID(_ key: LevelKey) -> String? {
+        guard remembersLevels, let digest = fileDigest else { return nil }
+        let id = "\(digest)|\(key.profile.rawValue)|\(key.mapper.rawValue)"
+        guard key.profile == .win98 else { return id }
+        return SoundFontLocator.identity.map { id + "|" + $0 }
+    }
+
+    private func knownPeak(_ key: LevelKey) -> Float? {
+        if let peak = peaks[key] { return peak }
+        guard let id = storeID(key), let peak = LevelStore.peak(for: id) else { return nil }
+        peaks[key] = peak
+        return peak
+    }
+
+    private func makeRenderer(at pos: Double, peak: Float) throws -> Renderer {
+        guard let m = midi else { throw EngineError.failed("No file loaded") }
+        let smf = m.smfData(for: m.resolve(mapper, for: profile))
+        let engine = try profile.makeEngine(midi: m, smf: smf, sampleRate: AudioOut.sampleRate)
+        if pos > 0.05 { engine.seek(to: pos) }
+        return Renderer(engine: engine, profile: profile, gain: SongLevel.gain(for: profile, peak: peak),
+                        sampleRate: AudioOut.sampleRate)
+    }
+
+    /// Builds the renderer for the current settings. A song's level is measured in the
+    /// background before it first plays on a given hardware/mapper combination, and the other
+    /// hardware is measured right behind it so a switch finds its level ready. If the level
+    /// isn't known yet, the rebuild happens when it arrives; meanwhile `keepingAudio` leaves
+    /// the current sound playing (a hardware switch mid-song), otherwise output is silent.
+    private func rebuild(at pos: Double, then next: State, keepingAudio: Bool = false) {
+        guard let m = midi else { return }
+        defer { measureOtherHardware(m) }
+        let key = levelKey(m)
+        guard let peak = knownPeak(key) else {
+            if !(keepingAudio && out.hasRenderer) {
+                out.swap(nil, playing: false)
+                pausedAt = pos
+                state = next
+            }
+            measureLevel(of: m, for: key, urgent: true)
+            flash(Self.scanningText, seconds: 600)
+            return
+        }
+        do {
+            let r = try makeRenderer(at: pos, peak: peak)
+            try out.start()
+            out.setCheapSpeakers(cheapSpeakers)
+            out.swap(r, playing: next == .playing)
+            pausedAt = pos
+            state = next
+            if flashText == Self.scanningText { flashUntil = .distantPast }
+            if announced != key {
+                announced = key
+                if r.gain < profile.maxGain {
+                    flash(String(format: Self.loweredText + " %.0f dB: this song would clip", 20 * log10(profile.maxGain / r.gain)))
+                } else if flashText?.hasPrefix(Self.loweredText) == true {
+                    flashUntil = .distantPast   // that notice was about the previous hardware
+                }
+            }
+        } catch {
+            out.swap(nil, playing: false)
+            pausedAt = pos
+            state = .stopped
+            flash("\(error)", seconds: 8)
+        }
+    }
+
+    // MARK: Song level
+
+    /// Starts measuring, or re-ranks a measurement already running. Whatever the listener is
+    /// waiting for goes first; switching back and forth only reorders the queue.
+    private func measureLevel(of m: MIDIFile, for key: LevelKey, urgent: Bool) {
+        if urgent {
+            for (other, job) in scans where other != key && job.urgent { job.urgent = false }
+        }
+        if let job = scans[key] {
+            if urgent && !job.urgent { job.urgent = true }
+            return
+        }
+        scans[key] = scanner.measure(midi: m, profile: key.profile, mapper: key.mapper,
+                                     sampleRate: AudioOut.sampleRate, urgent: urgent) { [weak self] job, result in
+            self?.levelMeasured(result, for: key, job: job)
+        }
+    }
+
+    private func measureOtherHardware(_ m: MIDIFile) {
+        for p in Profile.allCases where p != profile {
+            let key = LevelKey(profile: p, mapper: m.resolve(mapper, for: p))
+            if knownPeak(key) == nil && !unmeasurable.contains(key) { measureLevel(of: m, for: key, urgent: false) }
+        }
+    }
+
+    private func levelMeasured(_ result: Result<Float, Error>, for key: LevelKey, job: LevelScanner.Job) {
+        guard scans[key] === job, let m = midi else { return }   // else: the file changed meanwhile
+        scans[key] = nil
+        let wanted = key == levelKey(m)
+        if wanted && flashText == Self.scanningText { flashUntil = .distantPast }
+        switch result {
+        case .success(let peak):
+            peaks[key] = peak
+            unmeasurable.remove(key)
+            if let id = storeID(key) { LevelStore.save(peak, for: id) }
+            if wanted { reloadKeepingPosition() }
+        case .failure(let error):
+            guard wanted else { unmeasurable.insert(key); return }
+            let pos = position
+            out.swap(nil, playing: false)
+            pausedAt = pos
+            state = .stopped
+            flash("\(error)", seconds: 8)
+        }
+    }
+
+    /// Drops measured levels (and stops running measurements) for the matching hardware.
+    private func forgetLevels(where match: (Profile) -> Bool) {
+        for (key, job) in scans where match(key.profile) {
+            job.cancel()
+            scans[key] = nil
+        }
+        peaks = peaks.filter { !match($0.key.profile) }
+        unmeasurable = unmeasurable.filter { !match($0.profile) }
+        let waiting = midi.map { scans[levelKey($0)] != nil } ?? false
+        if !waiting && flashText == Self.scanningText { flashUntil = .distantPast }
+    }
+
+    // MARK: Transport
+
+    func play() {
+        guard midi != nil else { return }
+        if out.hasRenderer {
+            try? out.start()
+            out.setPlaying(true)
+            state = .playing
+        } else {
+            rebuild(at: pausedAt, then: .playing)
+        }
+    }
+
+    func pause() {
+        guard state == .playing else { return }
+        pausedAt = position
+        out.setPlaying(false)
+        state = .paused
+    }
+
+    func togglePlay() { state == .playing ? pause() : play() }
+
+    func stop() {
+        guard midi != nil else { return }
+        rebuild(at: 0, then: .stopped)
+    }
+
+    func seek(to seconds: Double) {
+        guard midi != nil else { return }
+        let s = min(max(0, seconds), duration)
+        pausedAt = s
+        out.seek(to: s, resume: state == .playing)
+        if state == .stopped { state = .paused }
+    }
+
+    func setProfile(_ p: Profile) {
+        guard p != profile else { return }
+        profile = p
+        UserDefaults.standard.set(p.rawValue, forKey: "profile")
+        reloadKeepingPosition()
+    }
+
+    func setMapper(_ m: MapperMode) {
+        guard m != mapper else { return }
+        mapper = m
+        UserDefaults.standard.set(m.rawValue, forKey: "mapper")
+        reloadKeepingPosition()
+    }
+
+    func setCheapSpeakers(_ on: Bool) {
+        cheapSpeakers = on
+        UserDefaults.standard.set(on, forKey: "cheapSpeakers")
+        out.setCheapSpeakers(on)
+    }
+
+    func soundFontChanged() {
+        forgetLevels { $0 == .win98 }
+        if profile == .win98 { reloadKeepingPosition() }
+    }
+
+    private func reloadKeepingPosition() {
+        guard midi != nil else { return }
+        let pos = position
+        let next: State = state == .playing ? .playing : (pos > 0.05 ? .paused : .stopped)
+        rebuild(at: pos, then: next, keepingAudio: true)
+    }
+
+    /// Called ~30 times a second from the UI timer.
+    func tick() {
+        if out.takeFinished() { stop() }
+    }
+
+    // MARK: Export
+
+    func export(to url: URL, completion: @escaping (String) -> Void) {
+        guard let m = midi else { return }
+        let p = profile, mode = m.resolve(mapper, for: profile), cheap = cheapSpeakers
+        let peak = knownPeak(levelKey(m))
+        DispatchQueue.global(qos: .userInitiated).async {
+            let message: String
+            do {
+                try Exporter.render(midi: m, profile: p, mapper: mode, cheapSpeakers: cheap, peak: peak, to: url)
+                message = "Saved \(url.lastPathComponent)"
+            } catch {
+                message = "Export failed: \(error)"
+            }
+            DispatchQueue.main.async { completion(message) }
+        }
+    }
+}
+
+/// Measured song levels, kept between launches so a song played before starts at once.
+enum LevelStore {
+    private static let defaultsKey = "songLevels.v1"
+    private static let limit = 5000
+
+    static func peak(for id: String) -> Float? {
+        (UserDefaults.standard.dictionary(forKey: defaultsKey)?[id] as? Double).map { Float($0) }
+    }
+
+    static func save(_ peak: Float, for id: String) {
+        var all = UserDefaults.standard.dictionary(forKey: defaultsKey) ?? [:]
+        if all.count >= limit { all.removeAll() }   // only a cache: start over rather than grow forever
+        all[id] = Double(peak)
+        UserDefaults.standard.set(all, forKey: defaultsKey)
+    }
+}
+
+enum Exporter {
+    /// `peak` is the song's measured level if already known; otherwise it is measured here.
+    /// Returns the gain the song was rendered at.
+    @discardableResult
+    static func render(midi: MIDIFile, profile: Profile, mapper: MapperMode, cheapSpeakers: Bool,
+                       peak known: Float? = nil, to url: URL) throws -> Float {
+        let sr = AudioOut.sampleRate
+        let peak = try known ?? SongLevel.measurePeak(midi: midi, profile: profile, mapper: mapper, sampleRate: sr)
+        let gain = SongLevel.gain(for: profile, peak: peak)
+        let engine = try profile.makeEngine(midi: midi, smf: midi.smfData(for: mapper), sampleRate: sr)
+        let renderer = Renderer(engine: engine, profile: profile, gain: gain, sampleRate: sr)
+        renderer.cheapSpeakers = cheapSpeakers
+        let fmt = AVAudioFormat(standardFormatWithSampleRate: sr, channels: 2)!
+        let settings: [String: Any] = [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVSampleRateKey: sr,
+            AVNumberOfChannelsKey: 2,
+            AVLinearPCMBitDepthKey: 16,
+            AVLinearPCMIsFloatKey: false,
+            AVLinearPCMIsBigEndianKey: false,
+            AVLinearPCMIsNonInterleaved: false,
+        ]
+        let file = try AVAudioFile(forWriting: url, settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false)
+        let chunk = 4096
+        guard let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: AVAudioFrameCount(chunk)),
+              let ch = buf.floatChannelData else { throw EngineError.failed("audio buffer") }
+        let maxFrames = Int((midi.duration + 15) * sr)
+        var total = 0
+        while total < maxFrames {
+            let n = renderer.render(ch[0], ch[1], frames: chunk)
+            if n == 0 { break }
+            buf.frameLength = AVAudioFrameCount(n)
+            try file.write(from: buf)
+            total += n
+        }
+        return gain
+    }
+}
