@@ -21,14 +21,31 @@ Drag a `.mid`, `.midi`, `.rmi` or `.kar` file onto the window. Change the hardwa
 - **File > Export WAV** renders the current settings to a file.
 - The ▲ button in the title bar switches between 2x and 3x pixels.
 
-## Build
+## Build on a fresh Mac
+
+Needs macOS 14 or later. Tested on Apple Silicon with Swift 6.2.3, CMake 4.4 and FluidSynth 2.5.
 
 ```sh
-./build.sh            # builds build/RetroMIDI.app
-./build.sh --install  # also installs it into ~/Applications
+# 1. Tools (skip any you already have)
+xcode-select --install                      # Apple Command Line Tools: git, clang, codesign
+brew install cmake pkgconf fluid-synth swiftly
+swiftly init                                # once per machine; follow its prompt to update your shell
+
+# 2. Get the code and build
+git clone https://github.com/scpedicini/retro-midi.git
+cd retro-midi
+swiftly install                             # installs the Swift version pinned in .swift-version
+./build.sh                                  # builds build/RetroMIDI.app
+./build.sh --install                        # or: build and copy it into ~/Applications
 ```
 
-You need CMake, `brew install fluid-synth`, and Swift 6.2 (the Command Line Tools are enough). The script clones and builds libADLMIDI the first time it runs. The Windows 98 profile looks for `~/misc/soundfonts/gm.sf2`; to use a different file, choose File > Locate GM.SF2.
+The first build takes about a minute. `build.sh` checks for the tools above, downloads libADLMIDI at a pinned commit into `ThirdParty/`, builds it, builds the app, and signs it ad hoc. Nothing else needs configuring, and the folder can live anywhere. If you move it later, delete `.build/`, `build/` and `ThirdParty/libADLMIDI/build/` and run `./build.sh` again.
+
+Apple's own Swift (from Xcode or the Command Line Tools) may also work, but only the swiftly toolchain has been tested.
+
+### The Windows 98 sound font
+
+The Windows 3.1 and 95 modes work straight after the build. The Windows 98 mode also needs `gm.sf2` (3 MB), which is not in this repository because it is Roland's copyright. Copy it from a machine that has it to `~/misc/soundfonts/gm.sf2`, or put it anywhere and choose File > Locate GM.SF2. It is Microsoft's `gm.dls` (found in `C:\Windows\System32\drivers` on any Windows PC) converted to SoundFont format.
 
 ## Command line
 

@@ -6,20 +6,31 @@ cd "${0:A:h}"
 APP_ID="local.retromidi.app"
 ADL=ThirdParty/libADLMIDI
 
-# 1. libADLMIDI (OPL2/OPL3 emulators + Windows FM driver banks), built once.
+# 0. Prerequisites (see README "Build on a fresh Mac").
+missing=()
+for tool in git cmake pkg-config swift; do
+    command -v $tool >/dev/null || missing+=$tool
+done
+if (( $#missing )); then
+    print -u2 "Missing: $missing. Run: xcode-select --install; brew install cmake pkgconf fluid-synth"; exit 1
+fi
+if ! pkg-config --exists fluidsynth; then
+    print -u2 "FluidSynth is missing: brew install fluid-synth"; exit 1
+fi
+
+# 1. libADLMIDI (OPL2/OPL3 emulators + Windows FM driver banks), fetched at a pinned commit and built once.
+ADL_COMMIT=117a2d7506ec379e0f26732f010082908bb83965
 if [[ ! -d $ADL ]]; then
-    git clone --depth 1 https://github.com/Wohlstand/libADLMIDI.git $ADL
+    git init -q $ADL
+    git -C $ADL remote add origin https://github.com/Wohlstand/libADLMIDI.git
+    git -C $ADL fetch -q --depth 1 origin $ADL_COMMIT
+    git -C $ADL checkout -q FETCH_HEAD
 fi
 if [[ ! -f $ADL/build/libADLMIDI.a ]]; then
     cmake -S $ADL -B $ADL/build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 \
         -DlibADLMIDI_STATIC=ON -DlibADLMIDI_SHARED=OFF \
         -DUSE_NUKED_EMULATOR=ON -DUSE_MAME_EMULATOR=ON -DUSE_YMFM_EMULATOR=ON
     cmake --build $ADL/build -j8 --target ADLMIDI_static
-fi
-
-# 2. FluidSynth comes from Homebrew.
-if ! pkg-config --exists fluidsynth; then
-    print -u2 "FluidSynth is missing: brew install fluid-synth"; exit 1
 fi
 
 # 3. Swift build.
