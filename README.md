@@ -63,7 +63,6 @@ swiftly install               # the Swift version in .swift-version
 - Auto mode treats a file as dual-arranged when it has notes on channels 1-10 and 13-16 and none on 11-12. A modern file laid out that way loses channels 13-16, so pick All 16 channels for it. I also haven't checked Auto's choice for Windows 95 and 98 against a real Windows 95 MIDI Mapper.
 - FluidSynth's reverb and envelopes differ a little from Microsoft's software synth.
 - Windows 98 mode can't play format-2 or SMPTE-timed MIDI files. Use an FM mode for those.
-- Finder may leave RetroMIDI out of Open With for `.rmi` files, because VLC registers its own type for them. Dragging them onto the window works.
 
 ## License
 
