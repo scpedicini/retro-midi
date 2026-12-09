@@ -1,2 +1,2 @@
 #include "../../ThirdParty/libADLMIDI/include/adlmidi.h"
-#include <fluidsynth.h>
+#include "../../ThirdParty/fluidsynth/build/include/fluidsynth.h"

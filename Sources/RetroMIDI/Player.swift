@@ -5,44 +5,59 @@ import CryptoKit
 final class AudioOut {
     static let sampleRate: Double = 44100
 
+    /// Everything the audio thread touches. The render block owns it strongly, so a render that is
+    /// still running while AudioOut is freed never reaches freed memory (an `unowned self` capture
+    /// aborted the process in exactly that case).
+    private final class Shared {
+        let lock = NSLock()
+        var renderer: Renderer?
+        var playing = false
+        var finished = false
+        var cheap = false
+    }
+
     private let engine = AVAudioEngine()
     private var node: AVAudioSourceNode!
-    private let lock = NSLock()
-    private var renderer: Renderer?
-    private var playing = false
-    private var finished = false
+    private let shared = Shared()
     private var started = false
-    private var cheap = false
+    private var configObserver: NSObjectProtocol?
 
     init() {
         let fmt = AVAudioFormat(standardFormatWithSampleRate: Self.sampleRate, channels: 2)!
-        node = AVAudioSourceNode(format: fmt) { [unowned self] isSilence, _, frameCount, abl -> OSStatus in
+        let st = shared
+        node = AVAudioSourceNode(format: fmt) { isSilence, _, frameCount, abl -> OSStatus in
             let bufs = UnsafeMutableAudioBufferListPointer(abl)
             let n = Int(frameCount)
             guard bufs.count >= 2,
                   let l = bufs[0].mData?.assumingMemoryBound(to: Float.self),
                   let r = bufs[1].mData?.assumingMemoryBound(to: Float.self) else { return noErr }
-            self.lock.lock()
-            if self.playing, let rd = self.renderer {
-                rd.cheapSpeakers = self.cheap
+            st.lock.lock()
+            if st.playing, let rd = st.renderer {
+                rd.cheapSpeakers = st.cheap
                 if rd.render(l, r, frames: n) == 0 {
-                    self.playing = false
-                    self.finished = true
+                    st.playing = false
+                    st.finished = true
                 }
             } else {
                 l.update(repeating: 0, count: n)
                 r.update(repeating: 0, count: n)
                 isSilence.pointee = true
             }
-            self.lock.unlock()
+            st.lock.unlock()
             return noErr
         }
         engine.attach(node)
         engine.connect(node, to: engine.mainMixerNode, format: fmt)
-        NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
+        configObserver = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange,
+                                                                object: engine, queue: .main) { [weak self] _ in
             guard let self, self.started else { return }
             try? self.engine.start()   // output device changed (headphones etc.)
         }
+    }
+
+    deinit {
+        if let o = configObserver { NotificationCenter.default.removeObserver(o) }
+        engine.stop()
     }
 
     func setMuted(_ muted: Bool) { engine.mainMixerNode.outputVolume = muted ? 0 : 1 }
@@ -55,39 +70,39 @@ final class AudioOut {
     }
 
     func swap(_ r: Renderer?, playing p: Bool) {
-        lock.lock()
-        let old = renderer
-        renderer = r
-        playing = p && r != nil
-        finished = false
-        lock.unlock()
+        shared.lock.lock()
+        let old = shared.renderer
+        shared.renderer = r
+        shared.playing = p && r != nil
+        shared.finished = false
+        shared.lock.unlock()
         _ = old   // released here, off the audio thread
     }
 
-    var hasRenderer: Bool { lock.lock(); defer { lock.unlock() }; return renderer != nil }
+    var hasRenderer: Bool { shared.lock.lock(); defer { shared.lock.unlock() }; return shared.renderer != nil }
 
-    func setPlaying(_ p: Bool) { lock.lock(); playing = p && renderer != nil; lock.unlock() }
-    func setCheapSpeakers(_ on: Bool) { lock.lock(); cheap = on; lock.unlock() }
+    func setPlaying(_ p: Bool) { shared.lock.lock(); shared.playing = p && shared.renderer != nil; shared.lock.unlock() }
+    func setCheapSpeakers(_ on: Bool) { shared.lock.lock(); shared.cheap = on; shared.lock.unlock() }
 
     func withRenderer<T>(_ body: (Renderer?) -> T) -> T {
-        lock.lock(); defer { lock.unlock() }
-        return body(renderer)
+        shared.lock.lock(); defer { shared.lock.unlock() }
+        return body(shared.renderer)
     }
 
     /// Seeks under the lock. If the song had just finished, the seek wins: the flag is cleared
     /// and playback resumes when the user was playing.
     func seek(to seconds: Double, resume: Bool) {
-        lock.lock(); defer { lock.unlock() }
-        guard let r = renderer else { return }
+        shared.lock.lock(); defer { shared.lock.unlock() }
+        guard let r = shared.renderer else { return }
         r.engine.seek(to: seconds)
-        finished = false
-        if resume { playing = true }
+        shared.finished = false
+        if resume { shared.playing = true }
     }
 
     func takeFinished() -> Bool {
-        lock.lock(); defer { lock.unlock() }
-        let f = finished
-        finished = false
+        shared.lock.lock(); defer { shared.lock.unlock() }
+        let f = shared.finished
+        shared.finished = false
         return f
     }
 }

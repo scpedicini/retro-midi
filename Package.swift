@@ -8,15 +8,16 @@ let package = Package(
     name: "RetroMIDI",
     platforms: [.macOS(.v14)],
     targets: [
-        // libADLMIDI (built by build.sh into ThirdParty/libADLMIDI/build) and Homebrew's FluidSynth.
-        .systemLibrary(name: "CEngines", path: "Sources/CEngines", pkgConfig: "fluidsynth"),
+        // libADLMIDI and FluidSynth, both fetched and built as static libraries by build.sh into ThirdParty/.
+        .systemLibrary(name: "CEngines", path: "Sources/CEngines"),
         .executableTarget(
             name: "RetroMIDI",
             dependencies: ["CEngines"],
             path: "Sources/RetroMIDI",
             linkerSettings: [
-                .unsafeFlags(["-L\(root)/ThirdParty/libADLMIDI/build"]),
+                .unsafeFlags(["-L\(root)/ThirdParty/libADLMIDI/build", "-L\(root)/ThirdParty/fluidsynth/build/src"]),
                 .linkedLibrary("ADLMIDI"),
+                .linkedLibrary("fluidsynth"),
                 .linkedLibrary("c++"),
             ]
         ),

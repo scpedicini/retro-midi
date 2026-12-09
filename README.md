@@ -10,6 +10,23 @@ A tiny Mac MIDI player, drawn like a Windows 3.1 app, that plays any MIDI file t
 
 The FM side uses [libADLMIDI](https://github.com/Wohlstand/libADLMIDI) (bank 77 for Windows 3.x and bank 58 for Win9x), and the sample side uses [FluidSynth](https://github.com/FluidSynth/fluidsynth).
 
+## Download
+
+Get the latest `.dmg` from [Releases](https://github.com/scpedicini/retro-midi/releases/latest). It needs an Apple Silicon Mac (M1 or later) and macOS 14 Sonoma or later.
+
+1. Open the `.dmg` and drag **RetroMIDI** to **Applications**.
+2. Open RetroMIDI. The first time, macOS stops it, because the app isn't registered with Apple (that costs $99 a year). To allow it, once:
+   - **macOS 15 or later:** click **Done**, open **System Settings > Privacy & Security**, scroll down to "RetroMIDI was blocked", click **Open Anyway** and confirm.
+   - **macOS 14:** Control-click RetroMIDI in Applications, choose **Open**, then click **Open**.
+
+Or install from Terminal, with no warning at all:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/scpedicini/retro-midi/main/install.sh | sh
+```
+
+The script ([install.sh](install.sh)) downloads the latest release, checks its checksum and copies the app to `/Applications`. Run it again to update.
+
 ## Use
 
 Drag a `.mid`, `.midi`, `.rmi` or `.kar` file onto the window. Change the hardware at any time, even mid-song.
@@ -28,7 +45,7 @@ Needs macOS 14 or later. Tested on Apple Silicon with Swift 6.2.3, CMake 4.4 and
 ```sh
 # 1. Tools (skip any you already have)
 xcode-select --install                      # Apple Command Line Tools: git, clang, codesign
-brew install cmake pkgconf fluid-synth swiftly
+brew install cmake swiftly
 swiftly init                                # once per machine; follow its prompt to update your shell
 
 # 2. Get the code and build
@@ -37,15 +54,19 @@ cd retro-midi
 swiftly install                             # installs the Swift version pinned in .swift-version
 ./build.sh                                  # builds build/RetroMIDI.app
 ./build.sh --install                        # or: build and copy it into ~/Applications
+./build.sh --release                        # or: also make dist/RetroMIDI-<version>.dmg and .zip
+tests/smoke.sh                              # quick checks on the built app
 ```
 
-The first build takes about a minute. `build.sh` checks for the tools above, downloads libADLMIDI at a pinned commit into `ThirdParty/`, builds it, builds the app, and signs it ad hoc. Nothing else needs configuring, and the folder can live anywhere. If you move it later, delete `.build/`, `build/` and `ThirdParty/libADLMIDI/build/` and run `./build.sh` again.
+The first build takes about a minute. `build.sh` checks for the tools above, downloads libADLMIDI and FluidSynth at pinned versions into `ThirdParty/`, builds both as static libraries, builds the app, and signs it ad hoc. The app links nothing outside macOS, so the same build runs on any Apple Silicon Mac with macOS 14 or later. Nothing else needs configuring, and the folder can live anywhere. If you move it later, delete `.build/`, `build/`, `ThirdParty/libADLMIDI/build/` and `ThirdParty/fluidsynth/build/` and run `./build.sh` again.
+
+The version comes from git: a `vX.Y.Z` tag on the current commit, or `0.0.0` otherwise (`RETROMIDI_VERSION` overrides it). Pushing a version tag makes GitHub build the release and publish it under Releases (see `.github/workflows/release.yml`).
 
 Apple's own Swift (from Xcode or the Command Line Tools) may also work, but only the swiftly toolchain has been tested.
 
 ### The Windows 98 sound font
 
-The Windows 3.1 and 95 modes work straight after the build. The Windows 98 mode also needs `gm.sf2` (3 MB), which is not in this repository because it is Roland's copyright. Copy it from a machine that has it to `~/misc/soundfonts/gm.sf2`, or put it anywhere and choose File > Locate GM.SF2. It is Microsoft's `gm.dls` (found in `C:\Windows\System32\drivers` on any Windows PC) converted to SoundFont format.
+The Windows 3.1 and 95 modes work immediately. The Windows 98 mode also needs `gm.sf2` (3 MB), which is not included because it is Roland's copyright. It is Microsoft's `gm.dls` (found in `C:\Windows\System32\drivers` on any Windows PC) converted to SoundFont format. When you switch to Windows 98 without it, RetroMIDI asks for it (or choose File > Locate GM.SF2). It keeps its own copy in `~/Library/Application Support/RetroMIDI/`, so the original can be moved or deleted afterwards.
 
 ## Command line
 
@@ -62,8 +83,7 @@ RetroMIDI --snapshot out.png [in.mid]
 - In Auto mode, Windows 95 and 98 play only channels 1-10 of dual-arranged files. That matches what Microsoft's authoring guidelines intended, but I haven't checked it against a real Windows 95 MIDI Mapper.
 - A file is treated as dual-arranged when it has notes on 1-10 and on 13-16 and none on 11-12. A modern General MIDI file laid out that way would wrongly lose channels 13-16 in Auto mode. Pick *All 16 channels* if that happens.
 - FluidSynth's reverb and envelopes differ a little from Microsoft's software synth.
-- The app links Homebrew's FluidSynth, so after a major FluidSynth upgrade, run `./build.sh` again.
 - Windows 98 mode refuses format-2 and SMPTE-timed MIDI files, because FluidSynth's player can't load them. Use an FM mode for those.
 - Deferred from review: if dropping channels joins two event gaps into one longer than 268 million ticks, the rewritten file is invalid. No real file has a gap that size.
 - Deferred from review: Finder may leave RetroMIDI out of "Open With" for `.rmi` files, because another app (VLC) has registered its own type for them. Dragging `.rmi` files onto the window works.
-- License: libADLMIDI is GPL-3, so the app is too. `gm.sf2` is Roland's copyright and is not bundled.
+- License: GPL-3 (see [LICENSE](LICENSE)), because libADLMIDI is. FluidSynth is LGPL-2.1-or-later; the Windows 95 FM patches (The Fat Man) are MIT and the YMFM emulator is BSD. All their license texts are in the app at `Contents/Resources/Licenses`. `gm.sf2` is Roland's copyright and is not bundled.

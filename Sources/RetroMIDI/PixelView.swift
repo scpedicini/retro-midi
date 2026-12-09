@@ -373,7 +373,7 @@ final class PixelView: NSView, NSMenuItemValidation {
                                          .win95: "Windows &95 - Sound Blaster 16 (OPL3 FM)",
                                          .win98: "Windows 98/&XP - GS Wavetable SW Synth"]
             return Profile.allCases.map { p in
-                MenuEntry(title: mn[p] ?? p.radioLabel, checked: m.profile == p, action: { m.setProfile(p) })
+                MenuEntry(title: mn[p] ?? p.radioLabel, checked: m.profile == p, action: { [weak self] in self?.chooseProfile(p) })
             } + [
                 .separator,
                 MenuEntry(title: "Cheap &speakers", checked: m.cheapSpeakers, action: { m.setCheapSpeakers(!m.cheapSpeakers) }),
@@ -598,7 +598,7 @@ final class PixelView: NSView, NSMenuItemValidation {
         case .stop: model.stop()
         case .open: openDocument(nil)
         case .speakers: model.setCheapSpeakers(!model.cheapSpeakers)
-        case .radio(let i): if let p = Profile(rawValue: i) { model.setProfile(p) }
+        case .radio(let i): if let p = Profile(rawValue: i) { chooseProfile(p) }
         case .minimize: window?.miniaturize(nil)
         case .maximize: setScale(scale == 2 ? 3 : 2)
         default: break
@@ -651,9 +651,9 @@ final class PixelView: NSView, NSMenuItemValidation {
 
         switch ch {
         case " ": model.togglePlay()
-        case "1": model.setProfile(.win31)
-        case "2": model.setProfile(.win95)
-        case "3": model.setProfile(.win98)
+        case "1": chooseProfile(.win31)
+        case "2": chooseProfile(.win95)
+        case "3": chooseProfile(.win98)
         case "s": model.setCheapSpeakers(!model.cheapSpeakers)
         default:
             switch e.keyCode {
@@ -702,17 +702,30 @@ final class PixelView: NSView, NSMenuItemValidation {
 
     @objc func locateSoundFont(_ sender: Any?) {
         let panel = NSOpenPanel()
-        panel.message = "Choose GM.SF2 (Microsoft's GM.DLS converted to SoundFont)"
+        panel.message = "Windows 98 mode needs GM.SF2: Microsoft's GS Wavetable sound bank (GM.DLS from "
+            + "C:\\Windows\\System32\\drivers on any Windows PC) converted to SoundFont format. "
+            + "It can't be included with RetroMIDI. RetroMIDI keeps its own copy of the file you choose."
         panel.allowedContentTypes = ["sf2", "sf3"].compactMap { UTType(filenameExtension: $0) }
-        if panel.runModal() == .OK, let url = panel.url {
-            UserDefaults.standard.set(url.path, forKey: SoundFontLocator.defaultsKey)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try SoundFontLocator.adopt(url)
             model.soundFontChanged()
             model.flash("Using \(url.lastPathComponent)")
+        } catch {
+            model.flash("Can't copy \(url.lastPathComponent): \(error.localizedDescription)", seconds: 8)
+        }
+    }
+
+    /// Switches hardware. Picking Windows 98 without a sound font asks for one straight away.
+    func chooseProfile(_ p: Profile) {
+        model.setProfile(p)
+        if p == .win98 && SoundFontLocator.path == nil {
+            DispatchQueue.main.async { [weak self] in self?.locateSoundFont(nil) }
         }
     }
 
     @objc func selectProfile(_ sender: NSMenuItem) {
-        if let p = Profile(rawValue: sender.tag) { model.setProfile(p) }
+        if let p = Profile(rawValue: sender.tag) { chooseProfile(p) }
     }
 
     @objc func selectMapper(_ sender: NSMenuItem) {

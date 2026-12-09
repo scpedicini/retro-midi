@@ -1,10 +1,11 @@
 # Build output
 .build/
 build/
+dist/
 cmake-config.log
 
 # Fetched and built by build.sh
-ThirdParty/libADLMIDI/
+ThirdParty/
 
 # Scratch (test renders, review logs)
 tmp/
@@ -17,6 +18,3 @@ DerivedData/
 
 # macOS
 .DS_Store
-
-# Local tool settings
-.claude/settings.local.json

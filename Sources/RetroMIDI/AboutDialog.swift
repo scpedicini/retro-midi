@@ -35,9 +35,15 @@ final class AboutView: NSView {
     private var pressedInside = false
     private var okRect = IRect(x: 0, y: 0, w: 0, h: 0)
 
+    private static var version: String {
+        let info = Bundle.main.infoDictionary
+        guard let v = info?["CFBundleShortVersionString"] as? String else { return "Development build" }
+        return "Version \(v)" + ((info?["CFBundleVersion"] as? String).map { " (build \($0))" } ?? "")
+    }
+
     private static let content: [(String, Bool)] = [
         ("RetroMIDI", true),
-        ("Version 1.0", false),
+        (version, false),
         ("", false),
         ("Plays MIDI files the way old Windows PCs did.", false),
         ("", false),
@@ -47,6 +53,8 @@ final class AboutView: NSView {
         ("-", false),
         ("FM synthesis: libADLMIDI by Wohlstand", false),
         ("Sample playback: FluidSynth", false),
+        ("", false),
+        ("Free software under the GNU GPL version 3. Source code and licenses: github.com/scpedicini/retro-midi", false),
     ]
 
     init(scale: CGFloat) {

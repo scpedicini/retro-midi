@@ -88,7 +88,7 @@ enum Profile: Int, CaseIterable {
                                  sampleRate: sampleRate)
         case .win98:
             guard let sf = SoundFontLocator.path else {
-                throw EngineError.failed("GM.SF2 not found. Use File > Locate GM.SF2...")
+                throw EngineError.failed("Windows 98 mode needs GM.SF2: use File > Locate GM.SF2...")
             }
             return try FluidEngine(midi: midi, smf: smf, soundFont: sf, sampleRate: sampleRate)
         }
@@ -98,12 +98,36 @@ enum Profile: Int, CaseIterable {
 enum SoundFontLocator {
     static let defaultsKey = "gmSoundFontPath"
 
+    /// Where a chosen sound font is copied, so moving or deleting the original doesn't break it.
+    static var storeFolder: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("RetroMIDI", isDirectory: true)
+    }
+
     static var path: String? {
         var candidates: [String] = []
         if let saved = UserDefaults.standard.string(forKey: defaultsKey) { candidates.append(saved) }
+        candidates.append(storeFolder.appendingPathComponent("gm.sf2").path)
         candidates.append(NSString(string: "~/misc/soundfonts/gm.sf2").expandingTildeInPath)
-        if let res = Bundle.main.resourcePath { candidates.append(res + "/gm.sf2") }
         return candidates.first { FileManager.default.fileExists(atPath: $0) }
+    }
+
+    /// Copies the chosen file into `storeFolder` (replacing any earlier one) and remembers it.
+    static func adopt(_ url: URL) throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: storeFolder, withIntermediateDirectories: true)
+        let dest = storeFolder.appendingPathComponent("gm." + url.pathExtension.lowercased())
+        if url.standardizedFileURL.path != dest.standardizedFileURL.path {
+            let staging = storeFolder.appendingPathComponent(".incoming-" + dest.lastPathComponent)
+            try? fm.removeItem(at: staging)
+            try fm.copyItem(at: url, to: staging)
+            if fm.fileExists(atPath: dest.path) {
+                _ = try fm.replaceItemAt(dest, withItemAt: staging)
+            } else {
+                try fm.moveItem(at: staging, to: dest)
+            }
+        }
+        UserDefaults.standard.set(dest.path, forKey: defaultsKey)
     }
 
     /// Changes when a different sound font is chosen or the file is replaced.
