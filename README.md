@@ -22,14 +22,15 @@ The easiest way is this Terminal command. It downloads the latest release, check
 curl -fsSL https://raw.githubusercontent.com/scpedicini/retro-midi/main/install.sh | sh
 ```
 
-You can also download the `.dmg` from [Releases](https://github.com/scpedicini/retro-midi/releases/latest) and drag RetroMIDI to Applications. macOS blocks it the first time you open it, because the app isn't registered with Apple (that costs $99 a year). You only have to allow it once:
+You can also download the `.dmg` from [Releases](https://github.com/scpedicini/retro-midi/releases/latest) and drag RetroMIDI to Applications. The first time you open it, macOS blocks it with a warning like this:
 
-- macOS 15 or later: click Done, then go to System Settings > Privacy & Security, find "RetroMIDI was blocked" near the bottom and click Open Anyway.
-- macOS 14: Control-click RetroMIDI in Applications, choose Open, then click Open again.
+<img src="docs/images/gatekeeper-blocked.jpg" width="372" alt="macOS warning: RetroMIDI.app can't be opened because Apple cannot check it for malicious software">
+
+That's because I haven't paid Apple $99 a year to register the app, not because anything is wrong with it. You only have to allow it once: click OK (or Done), go to System Settings > Privacy & Security, scroll down to "RetroMIDI was blocked" and click Open Anyway, then Open.
 
 ### Windows 98 mode
 
-Windows 3.1 and 95 work straight away. Windows 98 needs Microsoft's sound bank, `gm.sf2` (3 MB), which I can't include because Roland owns it. It's the `gm.dls` file from `C:\Windows\System32\drivers` on any Windows PC, converted to SoundFont format. Switch to Windows 98 and RetroMIDI asks you for it. It keeps its own copy, so you can delete the original afterwards.
+Windows 3.1 and 95 work straight away. Windows 98 needs Microsoft's sound bank, `gm.sf2` (3 MB), which I can't include because Roland owns it. You can [download it from Musical Artifacts](https://musical-artifacts.com/artifacts/713) (it's the `gm.dls` from any Windows PC, converted to SoundFont format). Switch to Windows 98 and RetroMIDI asks you for the file. It keeps its own copy, so you can delete the download afterwards.
 
 ## Use
 

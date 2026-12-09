@@ -720,7 +720,23 @@ final class PixelView: NSView, NSMenuItemValidation {
     func chooseProfile(_ p: Profile) {
         model.setProfile(p)
         if p == .win98 && SoundFontLocator.path == nil {
-            DispatchQueue.main.async { [weak self] in self?.locateSoundFont(nil) }
+            DispatchQueue.main.async { [weak self] in self?.askForSoundFont() }
+        }
+    }
+
+    /// Explains what Windows 98 mode needs, with a link to download it and a way to pick it.
+    private func askForSoundFont() {
+        let alert = NSAlert()
+        alert.messageText = "Windows 98 mode needs GM.SF2"
+        alert.informativeText = "It's Microsoft's GS Wavetable sound bank (3 MB), which can't be included with "
+            + "RetroMIDI. Download gm.sf2, then choose Locate GM.SF2 and pick the downloaded file."
+        alert.addButton(withTitle: "Locate GM.SF2...")
+        alert.addButton(withTitle: "Download GM.SF2")
+        alert.addButton(withTitle: "Cancel")
+        switch alert.runModal() {
+        case .alertFirstButtonReturn: locateSoundFont(nil)
+        case .alertSecondButtonReturn: NSWorkspace.shared.open(SoundFontLocator.downloadPage)
+        default: break
         }
     }
 

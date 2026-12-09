@@ -97,6 +97,8 @@ enum Profile: Int, CaseIterable {
 
 enum SoundFontLocator {
     static let defaultsKey = "gmSoundFontPath"
+    /// Microsoft's gm.dls converted to gm.sf2 (SHA-256 c6d6d1d9...; the same file the app was tuned with).
+    static let downloadPage = URL(string: "https://musical-artifacts.com/artifacts/713")!
 
     /// Where a chosen sound font is copied, so moving or deleting the original doesn't break it.
     static var storeFolder: URL {
@@ -108,7 +110,6 @@ enum SoundFontLocator {
         var candidates: [String] = []
         if let saved = UserDefaults.standard.string(forKey: defaultsKey) { candidates.append(saved) }
         candidates.append(storeFolder.appendingPathComponent("gm.sf2").path)
-        candidates.append(NSString(string: "~/misc/soundfonts/gm.sf2").expandingTildeInPath)
         return candidates.first { FileManager.default.fileExists(atPath: $0) }
     }
 
