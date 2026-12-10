@@ -112,8 +112,10 @@ func writeIconset(to dir: URL) throws {
 func usage() -> Never {
     print("""
     RetroMIDI                                   launch the player
-    RetroMIDI --render <31|95|98> [--speakers] [--mapper auto|base|extended|all] in.mid out.wav
-    RetroMIDI --snapshot out.png [--menu N[:item] | --about] [in.mid]   draw the window to a PNG
+    RetroMIDI --render <31|95|98> [--speakers] [--mapper auto|base|extended|all] [--sf2 gm.sf2] in.mid out.wav
+    RetroMIDI --snapshot out.png [--menu N[:item] | --about] [--scale N] [--profile 31|95|98]
+              [--mapper MODE] [--speakers] [--version-line TEXT] [in.mid]   draw the window to a PNG
+    RetroMIDI --glyph-atlas out.txt             write the bitmap font, drawn from Geneva
     RetroMIDI --info in.mid                     show channel usage and mapper choices
     RetroMIDI --level in.mid                    compare the sliced level measurement with one pass
     """)
@@ -139,6 +141,13 @@ func runCLI(_ args: [String]) -> Never {
             let speakers = flag("--speakers")
             let modeName = take("--mapper") ?? "auto"
             guard let mode: MapperMode = ["auto": .auto, "base": .base, "extended": .extended, "all": .all][modeName] else { usage() }
+            if let sf2 = take("--sf2") {
+                guard FileManager.default.isReadableFile(atPath: sf2) else {
+                    FileHandle.standardError.write("error: can't read \(sf2)\n".data(using: .utf8)!)
+                    exit(1)
+                }
+                SoundFontLocator.override = sf2
+            }
             guard a.count == 2 else { usage() }
             let midi = try MIDIFile(data: Data(contentsOf: URL(fileURLWithPath: a[0])))
             let resolved = midi.resolve(mode, for: profile)
@@ -149,14 +158,23 @@ func runCLI(_ args: [String]) -> Never {
                          a[0], a[1], profile.shortName, resolved.shortTitle, speakers ? ", speakers" : "",
                          gain, profile.maxGain, midi.duration, Date().timeIntervalSince(start)))
         } else if let out = take("--snapshot") {
+            let scaleArg = take("--scale")
+            if a.contains("--scale") { usage() }   // given without a value
+            guard let scale = scaleArg.map({ Int($0) }) ?? 2, (1...8).contains(scale) else { usage() }
             if flag("--about") {
-                guard let img = AboutView(scale: 2).snapshotImage() else { usage() }
-                try writeScaledPNG(img, to: URL(fileURLWithPath: out), scale: 2)
+                let view = take("--version-line").map { AboutView(scale: 2, version: $0) } ?? AboutView(scale: 2)
+                guard let img = view.snapshotImage() else { usage() }
+                try writeScaledPNG(img, to: URL(fileURLWithPath: out), scale: scale)
                 print("wrote \(out)")
                 exit(0)
             }
             let menuArg = take("--menu")   // e.g. "1:2" = Synth menu, third item highlighted; "c" = control menu
+            let profileArg = take("--profile"), mapperArg = take("--mapper")
+            let profile: Profile? = profileArg.map { ["31": .win31, "95": .win95, "98": .win98][$0] } ?? nil
+            let mapper: MapperMode? = mapperArg.map { ["auto": .auto, "base": .base, "extended": .extended, "all": .all][$0] } ?? nil
+            if (profileArg != nil && profile == nil) || (mapperArg != nil && mapper == nil) { usage() }
             let model = PlayerModel()
+            model.previewSettings(profile: profile ?? .win31, mapper: mapper ?? .auto, cheapSpeakers: flag("--speakers"))
             if let path = a.first { try model.loadForPreview(URL(fileURLWithPath: path)) }
             let view = PixelView(model: model)
             if let m = menuArg {
@@ -164,7 +182,7 @@ func runCLI(_ args: [String]) -> Never {
                 let id: MenuID = parts[0] == "c" ? .control : .bar(Int(parts[0]) ?? 0)
                 view.previewMenu(id, hover: parts.count > 1 ? Int(parts[1]) : nil)
             }
-            try view.writeSnapshot(to: URL(fileURLWithPath: out))
+            try view.writeSnapshot(to: URL(fileURLWithPath: out), scale: scale)
             print("wrote \(out)")
         } else if let path = take("--selftest") {
             // Drives the real-time path with output muted: play, switch hardware mid-song, seek, pause.
@@ -239,6 +257,10 @@ func runCLI(_ args: [String]) -> Never {
                     print("\(p.shortName)\tERR\t\(error)\t\((path as NSString).lastPathComponent)")
                 }
             }
+        } else if let out = take("--glyph-atlas") {
+            GlyphAtlas.disabled = true
+            try GlyphAtlas.write(to: URL(fileURLWithPath: out))
+            print("wrote \(out)")
         } else if let dir = take("--iconset") {
             try writeIconset(to: URL(fileURLWithPath: dir))
             print("wrote \(dir)")

@@ -62,13 +62,41 @@ final class PixelCanvas {
         let width: Int
     }
     private var glyphs: [String: Glyph] = [:]
-    private static let glyphBox = 16
+    static let glyphBox = 16
 
-    /// Renders one character once, crops it to its inked columns and caches it, so text is
-    /// laid out like a bitmap font: every glyph sits on whole pixels with a 1px gap.
+    /// Draws one character once and caches it, so text is laid out like a bitmap font: every
+    /// glyph sits on whole pixels with a 1px gap. Characters in the glyph atlas come from it;
+    /// anything else is rendered from Geneva.
     private func glyph(_ ch: Character, _ color: CGColor) -> Glyph {
         let key = "\(ch)|\(color.components ?? [])"
         if let g = glyphs[key] { return g }
+        let g = GlyphAtlas.glyphs[ch].map { atlasGlyph($0, color) } ?? genevaGlyph(ch, color)
+        glyphs[key] = g
+        return g
+    }
+
+    private func atlasGlyph(_ m: GlyphAtlas.Mask, _ color: CGColor) -> Glyph {
+        let box = Self.glyphBox
+        guard m.rows.contains(where: { $0.contains(true) }) else { return Glyph(image: nil, width: m.width) }
+        let sc = CGContext(data: nil, width: m.width, height: box, bitsPerComponent: 8, bytesPerRow: m.width * 4,
+                           space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                           bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        let comps = color.converted(to: CGColorSpace(name: CGColorSpace.sRGB)!, intent: .defaultIntent, options: nil)?
+            .components ?? [0, 0, 0, 1]
+        let rgb = (0..<3).map { UInt8((comps[$0] * 255).rounded()) }
+        let data = sc.data!.assumingMemoryBound(to: UInt8.self)
+        for (y, row) in m.rows.enumerated() {   // memory row 0 is the image's top
+            for (x, on) in row.enumerated() where on {
+                let i = (y * m.width + x) * 4
+                data[i] = rgb[0]; data[i + 1] = rgb[1]; data[i + 2] = rgb[2]; data[i + 3] = 255
+            }
+        }
+        return Glyph(image: sc.makeImage(), width: m.width)
+    }
+
+    /// Renders a character from Geneva 10 and crops it to its inked columns. This is how the
+    /// glyph atlas was made (--glyph-atlas), and the fallback for characters it doesn't have.
+    private func genevaGlyph(_ ch: Character, _ color: CGColor) -> Glyph {
         let box = Self.glyphBox, scratchW = 40
         let g: Glyph
         if ch == " " {
@@ -105,7 +133,6 @@ final class PixelCanvas {
                 g = Glyph(image: img, width: maxX - minX + 1)
             }
         }
-        glyphs[key] = g
         return g
     }
 
@@ -177,5 +204,74 @@ final class PixelCanvas {
                 if let c = palette[ch] { pixel(x + i, y + j, c) }
             }
         }
+    }
+}
+
+/// The bitmap font shared with the web version: `glyphs.txt` in the app's resources (from
+/// assets/glyphs.txt). It was made from Geneva 10 by `RetroMIDI --glyph-atlas`, so it draws
+/// exactly what Geneva did.
+enum GlyphAtlas {
+    struct Mask {
+        let width: Int
+        let rows: [[Bool]]   // glyphBox rows; row 0 is drawn 1px above the text's y
+    }
+
+    /// Set before first use to draw everything from Geneva (for --glyph-atlas).
+    static var disabled = false
+
+    static let glyphs: [Character: Mask] = {
+        guard !disabled, let url = Bundle.main.url(forResource: "glyphs", withExtension: "txt"),
+              let text = try? String(contentsOf: url, encoding: .utf8) else { return [:] }
+        return parse(text)
+    }()
+
+    /// Format: for each glyph a line "U+0041 5" (code point, width), then 16 rows of "#" and ".".
+    static func parse(_ text: String) -> [Character: Mask] {
+        var out: [Character: Mask] = [:]
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false).filter { !$0.hasPrefix("# ") }
+        var i = 0
+        while i < lines.count {
+            let head = lines[i].split(separator: " ")
+            i += 1
+            guard head.count == 2, head[0].hasPrefix("U+"), let cp = UInt32(head[0].dropFirst(2), radix: 16),
+                  let scalar = Unicode.Scalar(cp), let w = Int(head[1]), i + PixelCanvas.glyphBox <= lines.count
+            else { continue }
+            let rows = lines[i..<(i + PixelCanvas.glyphBox)].map { row in (0..<w).map { row.count > $0 && Array(row)[$0] == "#" } }
+            i += PixelCanvas.glyphBox
+            out[Character(scalar)] = Mask(width: w, rows: rows)
+        }
+        return out
+    }
+
+    /// Characters in the atlas: printable ASCII and Latin-1.
+    static let coverage: [Unicode.Scalar] = (Array(0x20...0x7E) + Array(0xA1...0xFF)).compactMap(Unicode.Scalar.init)
+
+    /// Draws each covered character from Geneva the way the app always has and writes the atlas.
+    static func write(to url: URL) throws {
+        var out = """
+        # RetroMIDI's bitmap font, drawn from Geneva 10 by `RetroMIDI --glyph-atlas` (see PixelCanvas.swift).
+        # The Mac app and the web version both draw text from this file.
+        # Each glyph: "U+code width", then \(PixelCanvas.glyphBox) rows of # (ink) and . (none). Row 0 is 1px above the text's top.
+
+        """
+        var partial = 0
+        for scalar in coverage {
+            let ch = Character(scalar)
+            let probe = PixelCanvas(width: 40, height: PixelCanvas.glyphBox)
+            let w = probe.charWidth(ch)
+            probe.text(String(ch), 0, 1, Pal.black)
+            let data = probe.ctx.data!.assumingMemoryBound(to: UInt8.self)
+            let stride = probe.ctx.bytesPerRow
+            out += String(format: "U+%04X %d\n", scalar.value, w)
+            for y in 0..<PixelCanvas.glyphBox {
+                out += String((0..<w).map { x -> Character in
+                    let a = data[y * stride + x * 4 + 3]
+                    if a != 0 && a != 255 { partial += 1 }
+                    return a > 127 ? "#" : "."
+                }) + "\n"
+            }
+        }
+        if partial > 0 { throw EngineError.failed("\(partial) partly transparent pixels; the atlas would be lossy") }
+        try out.write(to: url, atomically: true, encoding: .utf8)
     }
 }

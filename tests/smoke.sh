@@ -19,6 +19,9 @@ $BIN --snapshot $OUT/window.png >/dev/null
 [[ -s $OUT/window.png ]] || { print -u2 "snapshot is empty"; exit 1; }
 print "ok   draws the window"
 
+cmp -s $APP/Contents/Resources/glyphs.txt assets/glyphs.txt || { print -u2 "glyphs.txt missing from the app"; exit 1; }
+print "ok   bundles the bitmap font"
+
 for p in 31 95; do
     $BIN --render $p tests/fixtures/scale.mid $OUT/scale_$p.wav >/dev/null
     python3 -I - $OUT/scale_$p.wav <<'PY'

@@ -106,7 +106,11 @@ enum SoundFontLocator {
             .appendingPathComponent("RetroMIDI", isDirectory: true)
     }
 
+    /// Set by `--render --sf2 <file>`: use this file instead of the adopted one.
+    static var override: String?
+
     static var path: String? {
+        if let override { return override }
         var candidates: [String] = []
         if let saved = UserDefaults.standard.string(forKey: defaultsKey) { candidates.append(saved) }
         candidates.append(storeFolder.appendingPathComponent("gm.sf2").path)
@@ -181,20 +185,30 @@ final class ADLEngine: SynthEngine {
             adl_close(dev)
             throw EngineError.failed("libADLMIDI: \(msg)")
         }
-        // libADLMIDI wraps to 0:00 when asked to seek past the song's last event, which can sit
-        // a second or more before its reported length. Find the furthest point that seeks correctly.
-        var lo = 0.0, hi = adl_totalTimeLength(dev)
-        for _ in 0..<14 {
-            let mid = (lo + hi) / 2
-            adl_positionSeek(dev, mid)
-            if abs(adl_positionTell(dev) - mid) < 0.01 { lo = mid } else { hi = mid }
-        }
-        lastSeekable = lo
-        adl_positionRewind(dev)
+        lastSeekable = Self.lastSeekablePoint(smf: smf, sampleRate: sampleRate) ?? adl_totalTimeLength(dev)
         device = dev
     }
 
     deinit { adl_close(device) }
+
+    /// libADLMIDI wraps to 0:00 when asked to seek past the song's last event, which can sit a
+    /// second or more before its reported length. Finds the furthest point that seeks correctly.
+    /// It probes a separate device: seeking leaves channel state (programs) behind that rewinding
+    /// doesn't clear, so probing the playing device gave the first notes the wrong instruments.
+    private static func lastSeekablePoint(smf: Data, sampleRate: Double) -> Double? {
+        guard let probe = adl_init(Int(sampleRate)) else { return nil }
+        defer { adl_close(probe) }
+        adl_setLoopEnabled(probe, 0)
+        let rc = smf.withUnsafeBytes { adl_openData(probe, $0.baseAddress, UInt($0.count)) }
+        if rc != 0 { return nil }
+        var lo = 0.0, hi = adl_totalTimeLength(probe)
+        for _ in 0..<14 {
+            let mid = (lo + hi) / 2
+            adl_positionSeek(probe, mid)
+            if abs(adl_positionTell(probe) - mid) < 0.01 { lo = mid } else { hi = mid }
+        }
+        return lo
+    }
 
     var position: Double { pendingSeek ?? adl_positionTell(device) }
     var duration: Double { adl_totalTimeLength(device) }
@@ -202,6 +216,9 @@ final class ADLEngine: SynthEngine {
     func render(_ left: UnsafeMutablePointer<Float>, _ right: UnsafeMutablePointer<Float>, frames: Int) -> Int {
         if let target = pendingSeek {
             adl_panic(device)
+            // Seeking replays events up to the target but keeps programs set later in the song,
+            // so a seek back to the start would play its first notes with the wrong instruments.
+            adl_reset(device)
             adl_positionSeek(device, target)
             pendingSeek = nil
         }

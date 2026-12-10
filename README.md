@@ -15,6 +15,8 @@ https://github.com/user-attachments/assets/7309c859-03c8-4f51-814b-b68b4e790441
 
 The FM sound comes from [libADLMIDI](https://github.com/Wohlstand/libADLMIDI) and the samples from [FluidSynth](https://github.com/FluidSynth/fluidsynth).
 
+Not on a Mac? The same player runs in your browser at [retromidi.specr.net](https://retromidi.specr.net), with the same look and the same sound. Your files stay on your computer.
+
 ## Install
 
 You need an Apple Silicon Mac (M1 or later) with macOS 14 or later.

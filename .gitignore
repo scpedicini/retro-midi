@@ -18,3 +18,19 @@ DerivedData/
 
 # macOS
 .DS_Store
+
+# Web (web/): dependencies, build output, caches, test results
+node_modules/
+web/dist/
+web/engines/dist/
+.vite/
+*.tsbuildinfo
+coverage/
+test-results/
+playwright-report/
+blob-report/
+npm-debug.log*
+pnpm-debug.log*
+.env
+.env.*
+!.env.example

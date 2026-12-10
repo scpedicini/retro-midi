@@ -1,0 +1,26 @@
+{
+  "name": "retromidi-web",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.34.7",
+  "scripts": {
+    "engines": "engines/build.sh",
+    "dev": "SSL=1 vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc -p . && tsc -p tests",
+    "test": "vitest run",
+    "test:browser": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.61.1",
+    "@types/node": "^22.20.7",
+    "@types/pngjs": "^6.0.5",
+    "@vitejs/plugin-basic-ssl": "^2.3.0",
+    "playwright": "1.61.1",
+    "pngjs": "^7.0.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
+  }
+}

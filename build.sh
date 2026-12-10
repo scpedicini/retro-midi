@@ -31,45 +31,47 @@ if (( $#missing )); then
     print -u2 "Missing: $missing. Run: xcode-select --install; brew install cmake swiftly"; exit 1
 fi
 
-# 1. libADLMIDI (OPL2/OPL3 emulators + Windows FM driver banks), fetched at a pinned commit and built once.
-ADL_COMMIT=117a2d7506ec379e0f26732f010082908bb83965
-if [[ ! -d $ADL ]]; then
-    git init -q $ADL
-    git -C $ADL remote add origin https://github.com/Wohlstand/libADLMIDI.git
-    git -C $ADL fetch -q --depth 1 origin $ADL_COMMIT
-    git -C $ADL checkout -q FETCH_HEAD
-fi
-if [[ ! -f $ADL/build/libADLMIDI.a ]]; then
-    cmake -S $ADL -B $ADL/build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 \
-        -DlibADLMIDI_STATIC=ON -DlibADLMIDI_SHARED=OFF \
-        -DUSE_NUKED_EMULATOR=ON -DUSE_MAME_EMULATOR=ON -DUSE_YMFM_EMULATOR=ON
+# 1. libADLMIDI (OPL2/OPL3 emulators + Windows FM driver banks), built once per pinned commit.
+scripts/fetch-deps.sh   # both libraries, at the commits pinned there
+ADL_COMMIT=$(git -C $ADL rev-parse HEAD)
+ADL_OPTS=(-DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0
+    -DlibADLMIDI_STATIC=ON -DlibADLMIDI_SHARED=OFF
+    -DUSE_NUKED_EMULATOR=ON -DUSE_MAME_EMULATOR=ON -DUSE_YMFM_EMULATOR=ON)
+# A library is rebuilt from scratch when its commit or options change (recorded in build/config).
+stale() { [[ ! -f $2 || "$(cat $1/config 2>/dev/null)" != "$3" ]]; }
+if stale $ADL/build $ADL/build/libADLMIDI.a "$ADL_COMMIT ${ADL_OPTS[*]}"; then
+    rm -rf $ADL/build
+    cmake -S $ADL -B $ADL/build "${ADL_OPTS[@]}"
     cmake --build $ADL/build -j8 --target ADLMIDI_static
+    print -r -- "$ADL_COMMIT ${ADL_OPTS[*]}" > $ADL/build/config
 fi
 
-# 2. FluidSynth (the Windows 98 engine), fetched at a pinned release and built once as a static
-#    library with only the synth: no audio or MIDI drivers, no glib, nothing outside macOS itself.
+# 2. FluidSynth (the Windows 98 engine), built once per pinned release as a static library with
+#    only the synth: no audio or MIDI drivers, no glib, nothing outside macOS itself.
 FS=ThirdParty/fluidsynth
-FS_COMMIT=3ede3f7c8ffc5d16e5d28f416cbfd71f3ad2b814   # v2.5.7
-if [[ ! -d $FS ]]; then
-    git init -q $FS
-    git -C $FS remote add origin https://github.com/FluidSynth/fluidsynth.git
-    git -C $FS fetch -q --depth 1 origin $FS_COMMIT
-    git -C $FS checkout -q FETCH_HEAD
-fi
-if [[ ! -f $FS/build/src/libfluidsynth.a ]]; then
-    cmake -S $FS -B $FS/build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 \
-        -DBUILD_SHARED_LIBS=OFF -Dosal=cpp11 -Denable-framework=OFF -Denable-threads=ON \
-        -Denable-native-dls=ON -Denable-libinstpatch=OFF -Denable-libsndfile=OFF -Denable-aufile=OFF \
-        -Denable-coreaudio=OFF -Denable-coremidi=OFF -Denable-portaudio=OFF -Denable-sdl3=OFF \
-        -Denable-jack=OFF -Denable-pulseaudio=OFF -Denable-pipewire=OFF -Denable-alsa=OFF -Denable-oss=OFF \
-        -Denable-midishare=OFF -Denable-dbus=OFF -Denable-readline=OFF -Denable-ladspa=OFF \
-        -Denable-network=OFF -Denable-ipv6=OFF -Denable-openmp=OFF -Denable-systemd=OFF
+FS_COMMIT=$(git -C $FS rev-parse HEAD)
+# -ffp-contract=off: no fused multiply-adds, so the output matches the web build (WebAssembly has
+# none) bit for bit. With them the two sound the same but drift apart numerically.
+FS_OPTS=(-DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0
+    -DCMAKE_C_FLAGS=-ffp-contract=off -DCMAKE_CXX_FLAGS=-ffp-contract=off
+    -DBUILD_SHARED_LIBS=OFF -Dosal=cpp11 -Denable-framework=OFF -Denable-threads=ON
+    -Denable-native-dls=ON -Denable-libinstpatch=OFF -Denable-libsndfile=OFF -Denable-aufile=OFF
+    -Denable-coreaudio=OFF -Denable-coremidi=OFF -Denable-portaudio=OFF -Denable-sdl3=OFF
+    -Denable-jack=OFF -Denable-pulseaudio=OFF -Denable-pipewire=OFF -Denable-alsa=OFF -Denable-oss=OFF
+    -Denable-midishare=OFF -Denable-dbus=OFF -Denable-readline=OFF -Denable-ladspa=OFF
+    -Denable-network=OFF -Denable-ipv6=OFF -Denable-openmp=OFF -Denable-systemd=OFF)
+if stale $FS/build $FS/build/src/libfluidsynth.a "$FS_COMMIT ${FS_OPTS[*]}"; then
+    rm -rf $FS/build
+    cmake -S $FS -B $FS/build "${FS_OPTS[@]}"
     cmake --build $FS/build -j8 --target libfluidsynth
     # The generated fluidsynth.h includes "fluidsynth/*.h" next to itself; put the public headers there.
     cp $FS/include/fluidsynth/*.h $FS/build/include/fluidsynth/
+    print -r -- "$FS_COMMIT ${FS_OPTS[*]}" > $FS/build/config
 fi
 
 # 3. Swift build.
+# SwiftPM doesn't notice when a library above changes, so always relink (about a second).
+rm -f .build/release/RetroMIDI
 swift build -c release
 BIN=.build/release/RetroMIDI
 
@@ -78,6 +80,7 @@ APP=build/RetroMIDI.app
 rm -rf $APP
 mkdir -p $APP/Contents/MacOS $APP/Contents/Resources
 cp $BIN $APP/Contents/MacOS/RetroMIDI
+cp assets/glyphs.txt $APP/Contents/Resources/glyphs.txt   # the bitmap font (see GlyphAtlas)
 rm -rf build/RetroMIDI.iconset
 $BIN --iconset build/RetroMIDI.iconset >/dev/null
 iconutil -c icns build/RetroMIDI.iconset -o $APP/Contents/Resources/AppIcon.icns
@@ -122,6 +125,7 @@ sed -n '/^# License/,/^## /p' $ADL/README.md | sed '$d' > $LIC/libADLMIDI-licens
 cp $ADL/src/chips/ymfm/LICENSE $LIC/ymfm-BSD-3-Clause.txt
 cp $ADL/fm_banks_new/LICENSE-TheFatMan.txt $LIC/TheFatMan-FM-patches-MIT.txt
 cp $FS/LICENSE $LIC/FluidSynth-LGPL-2.1.txt
+cp Sources/CSpeakers/LICENSE-musl.txt $LIC/musl-MIT.txt
 
 # 5. Sign ad-hoc with a stable requirement (no certificate needed; see knowledge-base
 #    docs/macos-apps-without-xcode.md).

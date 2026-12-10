@@ -181,6 +181,13 @@ final class PlayerModel {
     /// Silences output but keeps the render callback running (for --selftest).
     func muteForTest() { out.setMuted(true) }
 
+    /// Sets what the window shows without saving it as the user's settings (used for UI snapshots).
+    func previewSettings(profile: Profile?, mapper: MapperMode?, cheapSpeakers: Bool) {
+        if let profile { self.profile = profile }
+        if let mapper { self.mapper = mapper }
+        self.cheapSpeakers = cheapSpeakers
+    }
+
     /// Parses a file without touching audio (used for UI snapshots).
     func loadForPreview(_ url: URL) throws {
         midi = try MIDIFile(data: Data(contentsOf: url))
@@ -411,7 +418,7 @@ final class PlayerModel {
 
 /// Measured song levels, kept between launches so a song played before starts at once.
 enum LevelStore {
-    private static let defaultsKey = "songLevels.v1"
+    private static let defaultsKey = "songLevels.v2"   // v2: fixed 8 slices (v1 used one per core)
     private static let limit = 5000
 
     static func peak(for id: String) -> Float? {

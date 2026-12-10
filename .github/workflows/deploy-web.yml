@@ -1,0 +1,383 @@
+# Builds the web version (web/) and deploys it, served statically by Caddy from $DEPLOY_BASE/current.
+# Runs on a push to `prod` (main never deploys):
+#   git push origin main:prod
+#
+#   - One job, no upload-artifact: Actions artifact storage is a 500 MB account-wide quota, so the
+#     build stays on the runner and is copied straight to the server.
+#   - The sound engines are compiled here from the pinned sources (web/engines/build.sh, Emscripten
+#     in Docker), and the parity tests must pass: the web build has to sound exactly like the Mac app.
+#   - Raw ssh/scp through ssh-agent with a pinned host key (SSH_KNOWN_HOSTS); no third-party SSH
+#     actions. Actions are pinned to full commit SHAs (tags can be moved, and this job holds the
+#     SSH key). To update a pin: gh api repos/<owner>/<action>/commits/<tag> -q .sha
+#   - One deploy at a time; a newer run waits for the one in flight instead of cancelling it mid-swap.
+#   - Each run is its own release (commit + run id + attempt). The server script takes a lock,
+#     unpacks and checks the release, switches `current` with one rename, and keeps the release
+#     that was live before for rollback.
+#   - Afterwards the live site must serve this run's release id with the right cache headers, or
+#     the run fails.
+#
+# Required repo secrets (all secrets, never variables): SSH_HOST, SSH_USERNAME, SSH_KEY,
+# SSH_KNOWN_HOSTS, DEPLOY_BASE. DEPLOY_BASE is the site's Caddy `root` without `/current`.
+
+name: Deploy web
+
+on:
+  push:
+    branches: [prod]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Production is one shared resource: one deploy at a time, whatever triggered it.
+# Runs from any other branch get a group of their own: they deploy nothing (the job-level `if`),
+# and in the production group one of them would take the place of a waiting production run.
+concurrency:
+  group: deploy-retromidi-web-${{ github.ref == 'refs/heads/prod' && 'production' || github.run_id }}
+  cancel-in-progress: false
+
+env:
+  # Short project name, [a-z0-9-] only: names this run's files in /tmp on the server.
+  PROJECT: retromidi
+  # The public address. It's public anyway, so it isn't a secret.
+  SITE_URL: https://retromidi.specr.net
+  BUILD_DIR: web/dist
+  # Fail fast on a dead connection instead of hanging: connect within 15 s, and give up if the
+  # server stops answering keepalives for a minute.
+  SSH_OPTS: -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4
+
+jobs:
+  build-and-deploy:
+    if: github.ref == 'refs/heads/prod'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      # Unique per run AND attempt, so a re-run never touches the release that is live.
+      RELEASE_ID: ${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0   # the About box shows the latest release tag
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: web/package.json
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: web/.nvmrc
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - run: pnpm install --frozen-lockfile
+        working-directory: web
+
+      # libADLMIDI and FluidSynth at the pinned commits, compiled with the pinned Emscripten image.
+      - name: Build the sound engines
+        working-directory: web
+        run: pnpm engines
+
+      # Never deploy a tree the checks would fail. The unit tests include byte-for-byte parity with
+      # the Mac app's renders (tests/fixtures/golden.json).
+      - name: Check (types, tests)
+        working-directory: web
+        run: |
+          set -euo pipefail
+          pnpm typecheck
+          pnpm test
+
+      - name: Build
+        working-directory: web
+        run: pnpm build
+
+      - name: Check the build
+        run: |
+          set -euo pipefail
+          test -f "$BUILD_DIR/index.html" || { echo "::error::$BUILD_DIR/index.html is missing"; exit 1; }
+          # Every /assets/ file that the page or any script references must be in the bundle: the
+          # page names the entry script, which names the worker, the audio worklet and the engines.
+          # (Scripts name each other as /assets/x.js or, for split chunks, "./x.js".)
+          refs="$({ cat "$BUILD_DIR/index.html" "$BUILD_DIR"/assets/*.js | grep -oE '/assets/[A-Za-z0-9_.-]+' || true
+                    cat "$BUILD_DIR"/assets/*.js | grep -oE "[\"'\`]\./[A-Za-z0-9_-]+\.(js|mjs|css|wasm)[\"'\`]" | sed -E "s|^.\./|/assets/|; s|.$||" || true
+                  } | sort -u)"
+          for kind in index worker worklet engines; do
+            grep -q "^/assets/$kind-" <<< "$refs" || { echo "::error::nothing references a $kind-* asset"; exit 1; }
+          done
+          while IFS= read -r a; do
+            test -f "$BUILD_DIR$a" || { echo "::error::missing $a (referenced by the build)"; exit 1; }
+          done <<< "$refs"
+          # Nothing unhashed in assets/ (Caddy caches everything there forever).
+          if find "$BUILD_DIR/assets" -type f | grep -vE -- '-[A-Za-z0-9_-]{8}\.[a-z0-9]+$'; then
+            echo "::error::unhashed files in assets/ (listed above)"; exit 1
+          fi
+
+      # The release id as a file in the site. The last step fetches it from the live site: a plain
+      # 200 only proves that something is being served, not that it is this release. No file
+      # extension, so Cloudflare doesn't cache it.
+      # _own-assets lists this build's own files in assets/. The next deploy copies them into its
+      # release, so a page loaded just before a switch can still fetch its scripts after it.
+      - name: Stamp the release
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$RELEASE_ID" > "$BUILD_DIR/_release-id"
+          (cd "$BUILD_DIR/assets" && find . -maxdepth 1 -type f ! -name '*.map' -printf '%f\n' | sort) > "$BUILD_DIR/_own-assets"
+
+      - name: Bundle
+        run: tar -C "$BUILD_DIR" -czf site.tgz --exclude='*.map' --exclude='.DS_Store' .
+
+      # Before anything is sent: name every missing secret at once, and hold DEPLOY_BASE to a safe
+      # shape (it goes inside single quotes in the remote command and is used with rm -rf). Its
+      # value is never printed and never compared with a literal.
+      - name: Validate deploy config
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USERNAME: ${{ secrets.SSH_USERNAME }}
+          SSH_KEY: ${{ secrets.SSH_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+          DEPLOY_BASE: ${{ secrets.DEPLOY_BASE }}
+        run: |
+          set -euo pipefail
+          missing=0
+          for v in SSH_HOST SSH_USERNAME SSH_KEY SSH_KNOWN_HOSTS DEPLOY_BASE; do
+            if [ -z "${!v:-}" ]; then echo "::error::required repo secret $v is empty"; missing=1; fi
+          done
+          [ "$missing" = 0 ] || exit 1
+          if [[ ! "$DEPLOY_BASE" =~ ^/[A-Za-z0-9._/-]+$ ]]; then
+            echo "::error::DEPLOY_BASE must be an absolute path of [A-Za-z0-9._/-]"; exit 1
+          fi
+          case "/$DEPLOY_BASE/" in
+            */../*|*/./*) echo "::error::DEPLOY_BASE must not contain '.' or '..' segments"; exit 1 ;;
+          esac
+          depth="$(printf '%s' "$DEPLOY_BASE" | tr -s / | sed 's|/$||' | awk -F/ '{print NF-1}')"
+          [ "$depth" -ge 2 ] || { echo "::error::DEPLOY_BASE must be at least two directories deep"; exit 1; }
+
+      - name: Trust server host key
+        env:
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          # Through env + printf: a multi-line secret pasted into the script text can break it.
+          printf '%s\n' "$SSH_KNOWN_HOSTS" >> ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+
+      # Only the commit prod points at now may go live. Re-running an old run keeps that run's
+      # commit, and would otherwise undo a newer deploy. (A rollback is a push, so it passes.)
+      # Checked before the upload, so a refused run leaves nothing on the server.
+      - name: Check this is still the tip of prod
+        run: |
+          set -euo pipefail
+          tip="$(git ls-remote origin refs/heads/prod | cut -f1)"
+          if [ "$tip" != "$GITHUB_SHA" ]; then
+            echo "::error::prod is at ${tip:-nothing}, not $GITHUB_SHA (a newer push, or a re-run of an old run); not deploying"
+            exit 1
+          fi
+
+      - name: Copy bundle to server
+        env:
+          SSH_KEY: ${{ secrets.SSH_KEY }}
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USERNAME: ${{ secrets.SSH_USERNAME }}
+        run: |
+          set -euo pipefail
+          eval "$(ssh-agent -s)" >/dev/null
+          trap 'ssh-agent -k >/dev/null 2>&1 || true' EXIT
+          ssh-add - <<< "$SSH_KEY"
+          # shellcheck disable=SC2086 # SSH_OPTS is a list of options
+          scp -q $SSH_OPTS site.tgz "$SSH_USERNAME@$SSH_HOST:/tmp/$PROJECT-$RELEASE_ID.tgz"
+
+      - name: Activate release (atomic)
+        env:
+          SSH_KEY: ${{ secrets.SSH_KEY }}
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USERNAME: ${{ secrets.SSH_USERNAME }}
+          DEPLOY_BASE: ${{ secrets.DEPLOY_BASE }}
+        run: |
+          set -euo pipefail
+          eval "$(ssh-agent -s)" >/dev/null
+          trap 'ssh-agent -k >/dev/null 2>&1 || true' EXIT
+          ssh-add - <<< "$SSH_KEY"
+
+          # SC2086: SSH_OPTS is a list of options. SC2029: the variables are meant to expand here.
+          # shellcheck disable=SC2086,SC2029
+          ssh $SSH_OPTS "$SSH_USERNAME@$SSH_HOST" \
+            "BASE='$DEPLOY_BASE' PROJECT='$PROJECT' ID='$RELEASE_ID' ARCHIVE='/tmp/$PROJECT-$RELEASE_ID.tgz' bash -s" <<'EOF'
+            set -euo pipefail
+            : "${BASE:?DEPLOY_BASE is empty}" "${PROJECT:?project is empty}" "${ID:?release id is empty}" "${ARCHIVE:?archive path is empty}"
+            REL="$BASE/releases/$ID"
+            TMP_LINK="$BASE/.current.$ID.tmp"
+            CREATED=0
+            ACTIVATED=0
+            # However this script ends: remove the uploaded archive and the temp link, and, if the
+            # switch never happened, the release this run started to make (never any other). It
+            # also looks at `current` itself: if the script is killed between the rename and the
+            # line after it, the release is live and must stay.
+            cleanup() {
+              local live mine
+              rm -f "$ARCHIVE" "$TMP_LINK"
+              if [ "$CREATED" = 1 ] && [ "$ACTIVATED" != 1 ]; then
+                # If either path can't be resolved, keep the release: deleting is the risky side.
+                live="$(readlink -f "$BASE/current" 2>/dev/null)" || live=""
+                mine="$(readlink -f "$REL" 2>/dev/null)" || mine=""
+                if [ -n "$live" ] && [ -n "$mine" ] && [ "$live" != "$mine" ]; then rm -rf "$REL"; fi
+              fi
+            }
+            trap cleanup EXIT
+
+            mkdir -p "$BASE"
+
+            # One activation at a time on the server, even if a cancelled run's script is still
+            # going (the workflow's concurrency group only knows about runs GitHub thinks are
+            # alive). A manual rollback should take the same lock.
+            exec 9>"$BASE/.deploy.lock"
+            flock -w 300 9 || { echo "::error::another deploy holds the lock"; exit 1; }
+
+            # The folder must be this project's: a DEPLOY_BASE copied from another site would
+            # otherwise switch that site to this one and prune its releases. The first deploy
+            # claims a folder that is empty (but for the lock); after that the marker must match.
+            MARK="$BASE/.deploy-project"
+            if [ -f "$MARK" ]; then
+              [ "$(cat "$MARK")" = "$PROJECT" ] || { echo "::error::DEPLOY_BASE belongs to another project"; exit 1; }
+            else
+              others="$(ls -A "$BASE")"   # its own line, so a folder it can't list stops the script
+              if [ "$others" != ".deploy.lock" ]; then
+                echo "::error::DEPLOY_BASE is not empty and has no $PROJECT marker; refusing to take it over"
+                exit 1
+              fi
+              printf '%s\n' "$PROJECT" > "$MARK"
+            fi
+
+            mkdir -p "$BASE/releases"
+
+            # `current` must be a symlink (or absent) for the rename below to replace it.
+            if [ -e "$BASE/current" ] && [ ! -L "$BASE/current" ]; then
+              echo "::error::current exists but is not a symlink; convert the site to the releases/current layout first"
+              exit 1
+            fi
+
+            # The id is unique per run attempt, so an existing directory means something is wrong.
+            # Never unpack over an existing (possibly live) release.
+            [ ! -e "$REL" ] || { echo "::error::release $ID already exists"; exit 1; }
+            mkdir "$REL"
+            CREATED=1
+            tar -xzf "$ARCHIVE" -C "$REL"
+            # tar restores the archive's own mtime onto the directory; make it the deploy time.
+            touch "$REL"
+
+            # Check BEFORE the switch, so `current` never points at a broken release.
+            test -f "$REL/index.html" || { echo "::error::release is missing index.html"; exit 1; }
+            test -f "$REL/_release-id" || { echo "::error::release is missing _release-id"; exit 1; }
+
+            # What is live now (empty on the first deploy): kept as the rollback target.
+            PREV=""
+            if [ -L "$BASE/current" ]; then PREV="$(readlink -f "$BASE/current")"; fi
+
+            # Carry the live release's own scripts and engines into this one, so a page loaded just
+            # before the switch can still fetch them after it. Only its own (its _own-assets list),
+            # so old files don't pile up: each set stays one deploy longer, then goes.
+            if [ -n "$PREV" ] && [ -f "$PREV/_own-assets" ]; then
+              mkdir -p "$REL/assets"
+              while IFS= read -r f; do
+                [[ "$f" =~ ^[A-Za-z0-9_-][A-Za-z0-9_.-]*$ ]] || continue
+                if [ -f "$PREV/assets/$f" ] && [ ! -e "$REL/assets/$f" ]; then cp -p "$PREV/assets/$f" "$REL/assets/$f"; fi
+              done < "$PREV/_own-assets"
+            fi
+
+            # Atomic switch: a new link beside `current`, renamed over it. rename(2) replaces the
+            # old link in one step on every system (plain `ln -sfn` leaves a gap on BusyBox).
+            ln -s "$REL" "$TMP_LINK"
+            mv -T "$TMP_LINK" "$BASE/current"
+            ACTIVATED=1
+            NEW="$(readlink -f "$BASE/current")"
+            printf '%s\n' "$PREV" > "$BASE/.previous-release"
+
+            # Keep this release and the one that was live before it; remove the rest. By identity,
+            # not by age: an mtime sweep can delete the release a manual rollback is serving.
+            # Caddy serves only `current`, so older releases are never reachable by URL anyway.
+            for d in "$BASE"/releases/*; do
+              [ -d "$d" ] || continue
+              r="$(readlink -f "$d")"
+              if [ "$r" != "$NEW" ] && [ "$r" != "$PREV" ]; then rm -rf "$d"; fi
+            done
+            echo "Activated release $ID"
+          EOF
+
+      # The live site must be THIS release, with the cache headers the Caddy block promises. The
+      # query string changes per request, so Cloudflare asks the origin (the zone's cache level
+      # keys on the query string).
+      - name: Prove the live site
+        run: |
+          set -euo pipefail
+          cb="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          fail=0
+          err() { echo "::error::$*"; fail=1; }
+
+          got=""
+          for i in $(seq 1 10); do
+            got="$(curl -fsS --max-time 10 "$SITE_URL/_release-id?cb=$cb-$i" | tr -d '[:space:]' || true)"
+            if [ "$got" = "$RELEASE_ID" ]; then break; fi
+            sleep 3
+          done
+          if [ "$got" != "$RELEASE_ID" ]; then
+            echo "::error::the live site is not serving this release (got '${got:-nothing}')"
+            exit 1
+          fi
+          echo "ok   the live site serves $RELEASE_ID"
+
+          # probe PATH -> "<status> <cache-control> <content-type>" of the final response ("000 - -" if curl failed)
+          probe() {
+            local headers code
+            headers="$(mktemp)"
+            if code="$(curl -sS --max-time 30 --retry 3 --retry-all-errors --retry-delay 3 \
+                -o /dev/null -D "$headers" -w '%{http_code}' "$SITE_URL$1")"; then
+              printf '%s %s %s\n' "$code" \
+                "$(tr -d '\r' < "$headers" | grep -i '^cache-control:' | tail -1 | cut -d' ' -f2- | tr -d ' ')" \
+                "$(tr -d '\r' < "$headers" | grep -i '^content-type:' | tail -1 | cut -d' ' -f2- | tr -d ' ')"
+            else
+              echo "000 - -"
+            fi
+            rm -f "$headers"
+          }
+
+          # The page as a visitor gets it: plain / (no query string, so the same cache key as every
+          # visit) must be no-store and name this build's entry script.
+          entry="$(grep -oE '/assets/index-[A-Za-z0-9_-]+\.js' "$BUILD_DIR/index.html" | head -1)"
+          page="$(curl -fsS --max-time 30 --retry 3 --retry-all-errors --retry-delay 3 "$SITE_URL/" || true)"
+          if grep -qF "$entry" <<< "$page"; then echo "ok   / names $entry"; else err "/ does not name this build's $entry"; fi
+          read -r code cc _ < <(probe "/")
+          if [ "$code" = 200 ] && [[ "$cc" == no-store* ]]; then echo "ok   / is 200, no-store"; else
+            err "/ returned $code with Cache-Control '$cc', expected 200 no-store"; fi
+          read -r code cc _ < <(probe "/_release-id?cb=$cb")
+          if [ "$code" = 200 ] && [[ "$cc" == no-store* ]]; then echo "ok   /_release-id is no-store"; else
+            err "/_release-id returned $code with Cache-Control '$cc', expected 200 no-store"; fi
+
+          # Every file in assets/: found and cached for good, scripts as JavaScript (browsers refuse
+          # module scripts of another type) and the engines as application/wasm.
+          while IFS= read -r f; do
+            read -r code cc ct < <(probe "/assets/$f?cb=$cb")
+            if [ "$code" != 200 ] || [[ "$cc" != *max-age=31536000* ]] || [[ "$cc" != *immutable* ]]; then
+              err "/assets/$f returned $code with Cache-Control '$cc', expected 200 max-age=31536000 immutable"
+            elif [[ "$f" == *.wasm && "$ct" != application/wasm* ]]; then
+              err "/assets/$f has Content-Type '$ct', expected application/wasm"
+            elif [[ "$f" == *.js && "$ct" != text/javascript* && "$ct" != application/javascript* ]]; then
+              err "/assets/$f has Content-Type '$ct', expected text/javascript (browsers refuse modules otherwise)"
+            else
+              echo "ok   /assets/$f is 200, immutable${ct:+, $ct}"
+            fi
+          done < "$BUILD_DIR/_own-assets"
+
+          # A stable-name file: cached a day, never immutable.
+          read -r code cc _ < <(probe "/favicon.png?cb=$cb")
+          if [ "$code" = 200 ] && [[ ",$cc," =~ ,max-age=86400, ]] && [[ "$cc" != *immutable* ]]; then
+            echo "ok   /favicon.png is 200, max-age=86400"; else
+            err "/favicon.png returned $code with Cache-Control '$cc', expected 200 max-age=86400 (not immutable)"; fi
+
+          # A missing file is a real 404 that says no-store. No header at all isn't enough:
+          # Cloudflare keeps a 404 without one for a few minutes. (The Caddy block's
+          # `handle_errors` sets it.)
+          read -r code cc _ < <(probe "/assets/no-such-file-$cb.js")
+          if [ "$code" = 404 ] && [[ "$cc" == *no-store* ]]; then echo "ok   a missing file is a 404, no-store"; else
+            err "a missing file returned $code with Cache-Control '$cc', expected 404 no-store"; fi
+
+          exit "$fail"

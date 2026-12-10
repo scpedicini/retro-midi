@@ -28,11 +28,12 @@ The version comes from git: a `vX.Y.Z` tag on the current commit, or `0.0.0` oth
 ## Command line
 
 ```sh
-RetroMIDI --render 31|95|98 [--speakers] [--mapper auto|base|extended|all] in.mid out.wav
+RetroMIDI --render 31|95|98 [--speakers] [--mapper auto|base|extended|all] [--sf2 gm.sf2] in.mid out.wav
 RetroMIDI --info in.mid         # channel usage and what Auto would pick
 RetroMIDI --level in.mid        # the level measurement, sliced vs. one pass, with timings
 RetroMIDI --selftest in.mid     # drives live playback with the output muted
-RetroMIDI --snapshot out.png [in.mid]
+RetroMIDI --snapshot out.png [--menu N[:item] | --about] [--scale N] [--profile 31|95|98] [--mapper MODE] [--speakers] [in.mid]
+RetroMIDI --glyph-atlas out.txt # the bitmap font, drawn from Geneva (assets/glyphs.txt came from this)
 ```
 
 Run these on `build/RetroMIDI.app/Contents/MacOS/RetroMIDI`.
@@ -53,8 +54,90 @@ To try the release build on GitHub without publishing anything, go to Actions > 
 
 If a release turns out broken, publish a fixed version with the next number. To withdraw it completely, `gh release delete v1.1.0 --cleanup-tag` removes the release and its tag.
 
-There are no release branches. `main` is where work happens and where Mac releases are tagged from. The `prod` branch planned for the web version deploys the website only.
+There are no release branches. `main` is where work happens and where Mac releases are tagged from. The `prod` branch deploys the website only (see below).
+
+## Web version
+
+See [PLAN-web.md](PLAN-web.md). Needs Docker Desktop running and pnpm. The engines are the same C
+code as the Mac app, compiled to WebAssembly; `scripts/fetch-deps.sh` fetches them for both builds.
+
+```sh
+cd web && pnpm install
+pnpm exec playwright install    # once: the browsers for the browser tests
+pnpm engines                    # compiles the engines to web/engines/dist/engines.{mjs,wasm}
+pnpm dev                        # http://localhost:7722, or from another device the https address it prints
+pnpm typecheck && pnpm test     # unit tests, including byte-for-byte parity with the Mac app
+pnpm test:browser               # Chromium, Firefox and WebKit
+```
+
+`pnpm dev` takes HTTP and HTTPS on port 7722: plain `localhost:7722` just works, and another device is
+sent to HTTPS, which audio needs off localhost (a self-signed certificate; the browser warns once per
+device). Behind it, Vite itself listens on 7725 on this computer only. The browser tests use 7723.
+
+The parity tests compare against `tests/fixtures/golden.json`, the SHA-256s of the Mac app's
+renders of `tests/fixtures/*.mid`. After a change that's meant to change the sound, run
+`tests/make-golden.sh [gm.sf2]` and commit the new file (without a sound font it keeps the Windows 98
+entries already there). With `RETROMIDI_SF2=/path/to/gm.sf2` the
+tests also check Windows 98. To compare a real song with a Mac render, use
+`node engines/parity.mjs 31 in.mid mac.wav [gm.sf2]` with `RetroMIDI --render 31 --mapper all in.mid mac.wav`.
+
+The pixel tests compare the web window with the Mac app's drawing of the states in
+`tests/fixtures/snapshots/cases.json`. After changing how the window looks, run `tests/make-snapshots.sh`
+and commit the PNGs. Text is drawn from `assets/glyphs.txt` on both platforms; edit it (or regenerate it
+with `--glyph-atlas`, which draws from Geneva) to change a character.
+
+`PW_BASE_URL=http://localhost:PORT pnpm test:browser` runs the browser tests (all but the pixel tests,
+which need the dev server) against a build served some other way, such as `web/dist` behind the
+production Caddy block. Use localhost or HTTPS: browsers only allow audio worklets on a secure origin.
+
+### Deploying the website
+
+The site is https://retromidi.specr.net, served as static files by Caddy on our VPS. Its Caddy block
+(cache headers and security policy) is in the private `caddy-specular-realms` repo. To deploy what's on
+`main`:
+
+```sh
+git push origin main:prod
+```
+
+`.github/workflows/deploy-web.yml` then compiles the engines, runs the type check and unit tests
+(including the parity tests), builds `web/dist` and checks that every file the page and scripts refer
+to is there. It copies the build to the server as a new release, along with the previous release's
+scripts (for pages opened just before the switch), and switches the site to it in one step, keeping
+the release before it. It deploys only if the commit is still the tip of `prod`, so re-running an old
+run can't undo a newer deploy, and only into a folder marked as RetroMIDI's. Last, it checks that the
+live site serves this release, every script and the engines (as `application/wasm`), with the right
+cache headers; if not, the run fails.
+The server's address, user, key, host key and folder are repo secrets (`SSH_HOST`, `SSH_USERNAME`,
+`SSH_KEY`, `SSH_KNOWN_HOSTS`, `DEPLOY_BASE`), never in this repo.
+
+To roll back, push an older commit that has the web version and this workflow:
+`git push --force origin <commit>:prod`. (A commit from before the workflow existed starts no deploy.)
 
 ## Deferred from review
 
+- Seeking to the last fraction of a second of a song with tempo changes can jump back to 0:00 in the
+  FM modes. The seek limit is found by probing libADLMIDI, and its repeated seeks keep the last tempo
+  they met, so the limit can land a little past what a fresh seek handles.
+
 - If dropping channels joins two event gaps into one longer than 268 million ticks, the rewritten file is invalid. No real file has a gap that size.
+
+- The web version builds its synth inside the audio thread, which takes 10 to 35 ms for ordinary files
+  but longer for very large ones (around 1 MB of MIDI). The audio can stutter for a moment when such a
+  file is loaded or the hardware is switched. The FM seek limit is already worked out in a worker for
+  this reason; the rest would need the engine built off the audio thread and handed over.
+
+- Re-running an old deploy run (Actions > Re-run) while a newer push's run is waiting replaces the
+  waiting run (GitHub keeps one pending run per concurrency group). The old run then refuses to
+  deploy because its commit isn't `prod`'s tip, so nothing deploys; push again or re-run the newest run.
+  Don't re-run old deploy runs.
+
+- A release carries the previous release's scripts, not the next one's. Pointing `current` back at an
+  older release by hand can break a page loaded just before; roll back by pushing to `prod` instead.
+
+- On a browser window under about 280 pixels tall, the About box and the Windows 98 prompt are taller
+  than the window even at 1x, so their buttons are cut off (Escape still closes them).
+
+- When a sound font and a song are dropped together and the font couldn't be stored (or couldn't be
+  read), the status bar says so, but a "Volume lowered" notice for a loud song can replace that
+  message a moment later.

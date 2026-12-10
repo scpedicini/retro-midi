@@ -1,0 +1,24 @@
+{
+  "note": "SHA-256 of the PCM data of RetroMIDI --render <profile> [--speakers] --mapper auto [--sf2 <sf2>] <file>. Made by tests/make-golden.sh.",
+  "sf2": "c6d6d1d91995d49187510de5de536054b410456a05065672d331a9afab26c274",
+  "renders": {
+    "default-program.mid|31|": "ac35c1a8ea00bf934bf8a3819d36f54ad382aacd3f97f5bd4728a77c974f0978",
+    "default-program.mid|31|speakers": "be69d5c7c8a9b0e3dee6dceab77b8005e6e94f6ba55ea32782cc205342d7b772",
+    "default-program.mid|95|": "37d07f2af51d7105b021a40a6a5e32164a196555a77436cf166207e86a88d30a",
+    "default-program.mid|95|speakers": "80caacc703b7bab754c16ce2591375a322fe4ff6a799713f7b1e6984958dea5b",
+    "default-program.mid|98|": "59fff1e74da5284f71bebf3d054f5bc7a18155a16391e4513934d2678f11a9cb",
+    "default-program.mid|98|speakers": "0a138a91d8b9693ef21a1df9706e52de36a740e7a727f673d242ce4e2a2d59b2",
+    "dual.mid|31|": "1d98d647f286e0501c2ab0c0360cdf3336716705c03d6c4c5bebfc3d0e3cc0a7",
+    "dual.mid|31|speakers": "0fe91b28272a4ce6b81f3afa24b4a2d099fcc13c7c1f5a1ab521b98e156db96c",
+    "dual.mid|95|": "5581f299b38ca4a85bc3325ae7b8ac69f59efe4e59ca0bbae035a3f90db6f09a",
+    "dual.mid|95|speakers": "48fe8d1a5567b3226d27b55163bc8568cd385dca6d512d485ef8490bc158c4ff",
+    "dual.mid|98|": "5e29532e7503b88eb133f1367ab2efa4de413a19b09d37512182491630ab057a",
+    "dual.mid|98|speakers": "44246e72951a8adc5176de68022da04cba0d12891b895ffc19d0a859297d82ca",
+    "scale.mid|31|": "b359f9b0ff161f0302ebdd1aee2ab90a9795d40e10163e098a3ba0dacf2436fa",
+    "scale.mid|31|speakers": "3b7af4a401cc6a11c7a3f74db0747782fede810603a01684ccad7918a6cca9ec",
+    "scale.mid|95|": "0870145fe048577152545b14952d6ae72573a239d00b62b436c6d6ab0d25957a",
+    "scale.mid|95|speakers": "9576f45040d3c60dfec9cd0253ecd00a0435102eb36b0140f271434069707335",
+    "scale.mid|98|": "2b0c654cfbc468c9449112a6eca55aa7d03a7195a4be587d2a3d4cdba4c55160",
+    "scale.mid|98|speakers": "59572e0856f9a7b6076631e59ef2657777c809032af28705559e6775c5bc6399"
+  }
+}

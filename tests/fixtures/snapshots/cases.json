@@ -1,0 +1,18 @@
+{
+  "note": "UI states drawn by both the Mac app (tests/make-snapshots.sh) and the web version (web/tests/browser/pixels.spec.ts), which must match pixel for pixel. menu is RetroMIDI's --menu argument: c = control menu, 0-3 = File, Synth, Mapper, Help; after the colon, the highlighted item.",
+  "version": "Version 1.0.1 (build 7)",
+  "cases": [
+    { "name": "empty" },
+    { "name": "win31", "file": "dual.mid" },
+    { "name": "win95-speakers-all", "file": "dual.mid", "profile": "95", "mapper": "all", "speakers": true },
+    { "name": "win98-long-name", "file": "dual.mid", "as": "Café con leche, a very long song name that won't fit.mid", "profile": "98" },
+    { "name": "base-mapper", "file": "scale.mid", "mapper": "base" },
+    { "name": "menu-control", "file": "dual.mid", "menu": "c:0" },
+    { "name": "menu-file", "file": "dual.mid", "menu": "0:1" },
+    { "name": "menu-file-empty", "menu": "0:1" },
+    { "name": "menu-synth", "file": "dual.mid", "profile": "95", "speakers": true, "menu": "1:4" },
+    { "name": "menu-mapper", "file": "dual.mid", "mapper": "extended", "menu": "2:3" },
+    { "name": "menu-help", "menu": "3:0" },
+    { "name": "about", "about": true }
+  ]
+}

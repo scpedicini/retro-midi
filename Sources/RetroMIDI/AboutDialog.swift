@@ -35,13 +35,13 @@ final class AboutView: NSView {
     private var pressedInside = false
     private var okRect = IRect(x: 0, y: 0, w: 0, h: 0)
 
-    private static var version: String {
+    static var version: String {
         let info = Bundle.main.infoDictionary
         guard let v = info?["CFBundleShortVersionString"] as? String else { return "Development build" }
         return "Version \(v)" + ((info?["CFBundleVersion"] as? String).map { " (build \($0))" } ?? "")
     }
 
-    private static let content: [(String, Bool)] = [
+    private static func content(version: String) -> [(String, Bool)] { [
         ("RetroMIDI", true),
         (version, false),
         ("", false),
@@ -55,14 +55,14 @@ final class AboutView: NSView {
         ("Sample playback: FluidSynth", false),
         ("", false),
         ("Free software under the GNU GPL version 3. Source code and licenses: github.com/scpedicini/retro-midi", false),
-    ]
+    ] }
 
-    init(scale: CGFloat) {
+    init(scale: CGFloat, version: String = AboutView.version) {
         self.scale = scale
         // Wrap once with a scratch canvas to find the height.
         let probe = PixelCanvas(width: 1, height: 1)
         var wrapped: [(String, Bool)] = []
-        for (text, bold) in Self.content {
+        for (text, bold) in Self.content(version: version) {
             if text.isEmpty || text == "-" { wrapped.append((text, bold)); continue }
             for line in probe.wrap(text, width: Self.W - 52 - 14) { wrapped.append((line, bold)) }
         }

@@ -705,7 +705,7 @@ final class PixelView: NSView, NSMenuItemValidation {
         panel.message = "Windows 98 mode needs GM.SF2: Microsoft's GS Wavetable sound bank (GM.DLS from "
             + "C:\\Windows\\System32\\drivers on any Windows PC) converted to SoundFont format. "
             + "It can't be included with RetroMIDI. RetroMIDI keeps its own copy of the file you choose."
-        panel.allowedContentTypes = ["sf2", "sf3"].compactMap { UTType(filenameExtension: $0) }
+        panel.allowedContentTypes = ["sf2", "dls"].compactMap { UTType(filenameExtension: $0) }
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             try SoundFontLocator.adopt(url)

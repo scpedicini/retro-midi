@@ -25,6 +25,9 @@ enum SongLevel {
 
     static var leadIn = 6.0
     static var shortestSlice = 12.0
+    /// Slices per song. Fixed rather than one per core, so every machine (and the web version)
+    /// measures exactly the same level. They're still measured `workers` at a time.
+    static let sliceCount = 8
 
     /// Performance cores; the scan is short, heavy work.
     static let workers: Int = {
@@ -34,7 +37,7 @@ enum SongLevel {
         return max(1, ProcessInfo.processInfo.activeProcessorCount)
     }()
 
-    static func slices(duration: Double, atMost limit: Int = workers) -> [Slice] {
+    static func slices(duration: Double, atMost limit: Int = sliceCount) -> [Slice] {
         let count = max(1, min(limit, Int(duration / shortestSlice)))
         let length = duration / Double(count)
         return (0..<count).map { i in
@@ -74,7 +77,7 @@ enum SongLevel {
 
     /// Measures the whole song, blocking until done (export and the command line).
     static func measurePeak(midi: MIDIFile, profile: Profile, mapper: MapperMode, sampleRate: Double,
-                            sliceLimit: Int = workers) throws -> Float {
+                            sliceLimit: Int = sliceCount) throws -> Float {
         let smf = midi.smfData(for: mapper)
         let parts = slices(duration: midi.duration, atMost: sliceLimit)
         let lock = NSLock()
