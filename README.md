@@ -2,7 +2,10 @@
 
 A small Mac MIDI player that looks like a Windows 3.1 app and plays MIDI files the way old Windows PCs did.
 
-<img src="docs/images/screenshot.png" width="624" alt="RetroMIDI playing CANYON.MID in Windows 3.1 mode: a Windows 3.1 style window with a song info box, a position slider, play, pause, stop and eject buttons, a Cheap speakers checkbox, and Sound Hardware radio buttons for Windows 3.1, 95 and 98/XP">
+
+
+https://github.com/user-attachments/assets/7309c859-03c8-4f51-814b-b68b4e790441
+
 
 | Hardware switch | What makes the sound |
 |---|---|
