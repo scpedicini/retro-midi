@@ -6,7 +6,7 @@ import { songGain } from './core/level';
 import { MapperMode, MIDIFile } from './core/midi';
 import { maxGain, Profile, PROFILES, shortName } from './core/profile';
 import { levelStore, settings } from './store/settings';
-import { downloadSoundFont, saveSoundFont, SOUND_FONT_SOURCES, type SoundFont, sha256Hex } from './store/soundfont';
+import { FontDownload, saveSoundFont, SOUND_FONT_SOURCES, type SoundFont, sha256Hex } from './store/soundfont';
 
 export type State = 'empty' | 'stopped' | 'playing' | 'paused';
 
@@ -35,8 +35,8 @@ export class PlayerModel {
   private loadSeq = 0; // the latest rebuild; an older load's failure is ignored
   private openSeq = 0; // the latest file opened; an older one still being read is dropped
   private fontChain: Promise<unknown> = Promise.resolve();
-  /** The download of GM.SF2 while it runs: bytes so far, and the size if known. */
-  fontDownload: { received: number; total: number | null } | null = null;
+  /** The download of GM.SF2 while it runs (how far it has got). */
+  fontDownload: FontDownload | null = null;
   private fontFetch: Promise<string | null> | null = null;
   /** FM seek limits for the loaded file, by mapper (worked out in a worker; see adlSeekLimit). */
   private seekLimits = new Map<MapperMode, Promise<number | null>>();
@@ -384,16 +384,18 @@ export class PlayerModel {
 
   /** Downloads GM.SF2 from its sources and uses it, unless a sound font is already in use.
    *  Resolves to null once one is in use, or to why it couldn't be had. One download at a time
-   *  (later calls share it); after a failure, the next call tries again. */
-  fetchSoundFont(): Promise<string | null> {
+   *  (later calls share it); after a failure, the next call tries again. `started`: one boot.ts
+   *  began before the model existed. */
+  fetchSoundFont(started?: FontDownload): Promise<string | null> {
     if (this.soundFont) return Promise.resolve(null);
     if (!this.canFetchFont) return Promise.resolve('there is nowhere to get it from');
     if (this.fontFetch) return this.fontFetch;
-    this.fontDownload = { received: 0, total: null };
+    const download = started ?? new FontDownload();
+    this.fontDownload = download;
     const run = (async (): Promise<string | null> => {
       let problem: string | null = null;
       try {
-        const bytes = await downloadSoundFont((received, total) => { this.fontDownload = { received, total }; });
+        const bytes = await download.bytes;
         await this.adoptSoundFont('gm.sf2', bytes, true);
       } catch (e) {
         problem = e instanceof Error ? e.message : String(e);

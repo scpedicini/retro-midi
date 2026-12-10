@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { expect, type Page, test } from '@playwright/test';
-import { dropFiles, dropFixture, MIRROR_FONT, openApp, repo, SITE_FONT, serveSiteFont } from './helpers';
+import { dropFiles, dropFixture, MIRROR_FONT, openApp, repo, SITE_FONT, serveFixtures, serveSiteFont } from './helpers';
 
 const golden = JSON.parse(readFileSync(repo('tests/fixtures/golden.json'), 'utf8'));
 const sf2 = process.env.RETROMIDI_SF2 ? resolve(process.env.RETROMIDI_SF2) : null;
@@ -68,6 +68,25 @@ test('choosing Windows 98 while GM.SF2 is still loading shows a progress box, th
   await expect.poll(async () => (await look(page)).dialog, { timeout: 20_000 }).toBe(null);
   await expect.poll(async () => (await look(page)).playing, { timeout: 30_000 }).toBe(2);
   expect(await look(page)).toMatchObject({ font: 'gm.sf2', state: 'playing', profile: 2 });
+});
+
+test('GM.SF2 starts downloading at once, without waiting for the engines', async ({ page }) => {
+  test.skip(!!process.env.PW_BASE_URL, "needs the test server's GM.SF2 sources");
+  await serveFixtures(page);
+  let engines!: () => void;
+  const enginesHeld = new Promise<void>(r => { engines = r; });
+  // Only the engines' download (in the dev server, importing their address is a .wasm request too).
+  await page.route(url => url.pathname.endsWith('.wasm'), async route => {
+    if (route.request().resourceType() === 'fetch') await enginesHeld;
+    await route.continue();
+  });
+  await page.route(SITE_FONT, route => route.fulfill({ status: 404 }));
+  const asked = page.waitForRequest(req => new URL(req.url()).pathname === '/mirror/gm.sf2', { timeout: 15_000 });
+  await page.route(MIRROR_FONT, route => route.fulfill({ status: 404 }));
+  await page.goto('/', { waitUntil: 'commit' }); // the page's script waits for the engines, so load would too
+  await asked; // while the engines are still held back
+  engines();
+  await page.waitForSelector('body[data-ready="true"]', { state: 'attached' });
 });
 
 test('the first source with the right file wins; a wrong or missing one is skipped', async ({ page }) => {
