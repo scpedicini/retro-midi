@@ -6,9 +6,9 @@
 import { Profile } from '../core/profile';
 import type { PlayerModel } from '../model';
 import { settings } from '../store/settings';
-import { DOWNLOAD_PAGE } from '../store/soundfont';
+import { DOWNLOAD_PAGE, keepStorage } from '../store/soundfont';
 import { Pal, PixelCanvas } from './canvas';
-import { AboutDialog, type Dialog, MessageBox } from './dialogs';
+import { AboutDialog, type Dialog, MessageBox, ProgressDialog } from './dialogs';
 import { H, type Host, type Key, MIDI_EXTENSIONS, PixelView, W } from './view';
 import { appIcon } from './widgets';
 
@@ -158,8 +158,35 @@ export class App implements Host {
   showAbout() { this.showDialog(new AboutDialog(this.version), () => {}); }
 
   chooseProfile(p: Profile) {
-    this.model.setProfile(p);
-    if (p === Profile.Win98 && !this.model.soundFont) queueMicrotask(() => this.askForSoundFont());
+    const m = this.model;
+    // Retry a failed download before switching, so the song waits for it instead of stopping.
+    if (p === Profile.Win98 && !m.soundFont && m.canFetchFont) m.fetchSoundFont();
+    m.setProfile(p);
+    if (p !== Profile.Win98) return;
+    keepStorage(); // the visitor just chose the mode that needs the 3 MB file kept
+    if (m.soundFont) return;
+    queueMicrotask(() => {
+      if (m.profile !== Profile.Win98 || m.soundFont) return;
+      if (m.canFetchFont) this.waitForFont();
+      else this.askForSoundFont();
+    });
+  }
+
+  /** Shows GM.SF2 loading (starting it again if an earlier try failed). Closing the box
+   *  doesn't stop it; if it fails, the prompt offers to try again or to pick a file instead. */
+  private waitForFont() {
+    const m = this.model;
+    const loading = m.fetchSoundFont();
+    if (m.soundFont) return;
+    const box = new ProgressDialog('RetroMIDI', 'Loading GM.SF2',
+      "Windows 98 mode plays Microsoft's GS Wavetable sound bank (3 MB). This browser keeps it, so it "
+      + 'only loads once.', 'Cancel', () => m.fontDownload);
+    this.showDialog(box, () => {});
+    loading.then(problem => {
+      if (this.dialog?.d !== box) return; // closed, or replaced (by a dropped file, say)
+      box.onClose(null);
+      if (problem && m.profile === Profile.Win98 && !m.soundFont) this.askForSoundFont(problem);
+    });
   }
 
   async exportWAV() {
@@ -186,17 +213,27 @@ export class App implements Host {
     }
   }
 
-  /** Explains what Windows 98 mode needs, with a link to download it and a way to pick it. */
-  askForSoundFont() {
-    const box = new MessageBox('RetroMIDI', 'Windows 98 mode needs GM.SF2',
-      "It's Microsoft's GS Wavetable sound bank (3 MB), which can't be included with RetroMIDI. "
-      + 'Download gm.sf2, then choose Locate GM.SF2 and pick the downloaded file. You can also drop '
-      + 'it (or GM.DLS from a Windows PC) onto this page.',
-      ['&Locate GM.SF2...', '&Download GM.SF2', 'Cancel']);
+  /** Explains what Windows 98 mode needs, with a way to pick it and, where there's nowhere to fetch it,
+   *  a link to download it; where it can be fetched but that failed (`problem`), a way to try again. */
+  askForSoundFont(problem?: string) {
+    const m = this.model;
+    const retry = m.canFetchFont;
+    const box = retry
+      ? new MessageBox('RetroMIDI', "Couldn't load GM.SF2",
+        `Windows 98 mode needs Microsoft's GS Wavetable sound bank, and loading it failed: ${problem ?? 'unknown error'}. `
+        + 'Try again, or choose Locate GM.SF2 to pick a copy you have. You can also drop it (or GM.DLS '
+        + 'from a Windows PC) onto this page.',
+        ['&Try Again', '&Locate GM.SF2...', 'Cancel'])
+      : new MessageBox('RetroMIDI', 'Windows 98 mode needs GM.SF2',
+        "It's Microsoft's GS Wavetable sound bank (3 MB), which can't be included with RetroMIDI. "
+        + 'Download gm.sf2, then choose Locate GM.SF2 and pick the downloaded file. You can also drop '
+        + 'it (or GM.DLS from a Windows PC) onto this page.',
+        ['&Locate GM.SF2...', '&Download GM.SF2', 'Cancel']);
     this.fontPrompt = box;
     this.showDialog(box, choice => {
-      if (choice === 0) this.locateSoundFont();
-      else if (choice === 1) window.open(DOWNLOAD_PAGE, '_blank', 'noopener');
+      if (retry && choice === 0) this.waitForFont();
+      else if (choice === (retry ? 1 : 0)) this.locateSoundFont();
+      else if (!retry && choice === 1) window.open(DOWNLOAD_PAGE, '_blank', 'noopener');
     });
   }
 
@@ -293,11 +330,15 @@ export class App implements Host {
 
   private tick() {
     this.model.tick();
-    if (this.view.signature() !== this.lastSignature) this.redraw();
+    // The progress box is pointless once a sound font is in use, whichever way it came.
+    if (this.dialog?.d.kind === 'ProgressDialog' && this.model.soundFont) this.dialog.d.onClose(null);
+    if (this.signature() !== this.lastSignature) this.redraw();
   }
 
+  private signature() { return `${this.view.signature()}|${this.dialog?.d.signature?.() ?? ''}`; }
+
   redraw() {
-    this.lastSignature = this.view.signature();
+    this.lastSignature = this.signature();
     const c = this.ctx;
     c.imageSmoothingEnabled = false;
     c.fillStyle = TEAL;
@@ -406,7 +447,7 @@ export class App implements Host {
       } else {
         return;
       }
-      if (this.view.signature() !== this.lastSignature || g || this.view.menuIsOpen) this.redraw();
+      if (this.signature() !== this.lastSignature || g || this.view.menuIsOpen) this.redraw();
     });
     const release = (e: PointerEvent) => {
       const g = this.grab;
@@ -493,7 +534,9 @@ export class App implements Host {
       e.preventDefault();
       this.dragDepth = 0;
       this.view.dropHover = false;
-      this.dialog?.d.onClose(null); // e.g. the sound font prompt that asked for this drop
+      // E.g. the sound font prompt that asked for this drop. The progress box stays: it closes by
+      // itself once a font is in use, and if loading fails it offers Try Again.
+      if (this.dialog?.d.kind !== 'ProgressDialog') this.dialog?.d.onClose(null);
       this.openFiles([...(e.dataTransfer?.files ?? [])]);
     });
   }
@@ -527,6 +570,7 @@ export class App implements Host {
         const bytes = new Uint8Array(await font.arrayBuffer());
         if (fseq === this.fontSeq) {
           const { stored } = await m.adoptSoundFont(font.name, bytes);
+          if (stored) keepStorage();
           if (!stored) fontNews = () => m.flash(`Using ${font.name} for this visit: the browser wouldn't store it`, 8);
           // The prompt that asked for it may still be up (it was picked while the file was read).
           if (this.fontPrompt) this.fontPrompt.onClose(null);

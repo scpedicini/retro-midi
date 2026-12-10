@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import type { Page } from '@playwright/test';
+import type { Page, Route } from '@playwright/test';
 
 export const repo = (p: string) => fileURLToPath(new URL('../../../' + p, import.meta.url));
 
@@ -16,9 +16,21 @@ export async function serveFixtures(page: Page) {
   });
 }
 
-/** Opens the app with its sound muted (WebKit has no mute switch) and waits until it's ready. */
-export async function openApp(page: Page, query = '') {
+/** GM.SF2's sources in the tests (playwright.config.ts), tried in this order when no sound font is
+ *  stored: MIRROR_FONT, then SITE_FONT. A later page.route with a matcher takes over from an earlier one. */
+export const MIRROR_FONT = (url: URL) => url.pathname === '/mirror/gm.sf2';
+export const SITE_FONT = (url: URL) => url.pathname === '/gm.sf2';
+
+/** Answers the site's GM.SF2 with the RETROMIDI_SF2 file. */
+export const serveSiteFont = (route: Route) => route.fulfill({ body: readFileSync(process.env.RETROMIDI_SF2!) });
+
+/** Opens the app with its sound muted (WebKit has no mute switch) and waits until it's ready. Both
+ *  GM.SF2 sources are missing (404) unless `siteFont` answers for the second. */
+export async function openApp(page: Page, query = '', siteFont?: (route: Route) => unknown) {
   await serveFixtures(page);
+  await page.route(MIRROR_FONT, route => route.fulfill({ status: 404 }));
+  await page.route(SITE_FONT, route => route.fulfill({ status: 404 }));
+  if (siteFont) await page.route(SITE_FONT, siteFont);
   await page.addInitScript(() => localStorage.clear());
   await page.goto('/' + query);
   await page.waitForSelector('body[data-ready="true"]', { state: 'attached' });

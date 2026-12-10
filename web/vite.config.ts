@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import http from 'node:http';
 import net, { type AddressInfo } from 'node:net';
 import os from 'node:os';
@@ -63,9 +64,33 @@ function versionLine(): string {
   return tag ? `Version ${tag} (web build ${sha})` : `Web build ${sha}`;
 }
 
+/** GM.SF2's SHA-256, from golden.json: the page accepts only that exact file from a source. */
+function soundFontHash(): string | null {
+  const golden = JSON.parse(readFileSync(new URL('../tests/fixtures/golden.json', import.meta.url), 'utf8'));
+  return typeof golden.sf2 === 'string' && /^[0-9a-f]{64}$/.test(golden.sf2) ? golden.sf2 : null;
+}
+
+/** Where the page fetches GM.SF2 from, best first: GM_SOURCE, one URL per line (the deploy sets it
+ *  from a secret). https:// URLs only (a /path for the tests); other lines are skipped, named by
+ *  number since build logs can be public. None, or no hash to check copies against: nowhere, and
+ *  Windows 98 mode asks the visitor for the file. */
+function soundFontSources(hash: string | null): string[] {
+  const lines = (process.env.GM_SOURCE ?? '').split(/[\r\n]+/).map(s => s.trim()).filter(Boolean);
+  if (lines.length && !hash) {
+    console.warn('GM_SOURCE ignored: golden.json has no sf2 hash to check downloads against');
+    return [];
+  }
+  return lines.filter((s, i) => {
+    const ok = /^https:\/\/[^/\s]+\/\S*$/.test(s) || /^\/\S*$/.test(s);
+    if (!ok) console.warn(`GM_SOURCE line ${i + 1} skipped: not an https:// URL`);
+    return ok;
+  });
+}
+
 export default defineConfig({
   plugins: process.env.SSL ? [basicSsl(), frontDoor()] : [],
-  define: { __APP_VERSION__: JSON.stringify(versionLine()) },
+  define: { __APP_VERSION__: JSON.stringify(versionLine()), 
+    __SOUND_FONT_SOURCES__: JSON.stringify(soundFontSources(soundFontHash())), __SOUND_FONT_SHA256__: JSON.stringify(soundFontHash()) },
   worker: { format: 'es' },
   server: {
     fs: { allow: ['..'] }, // assets/glyphs.txt is shared with the Mac app

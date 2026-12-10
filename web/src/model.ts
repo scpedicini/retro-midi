@@ -6,7 +6,7 @@ import { songGain } from './core/level';
 import { MapperMode, MIDIFile } from './core/midi';
 import { maxGain, Profile, PROFILES, shortName } from './core/profile';
 import { levelStore, settings } from './store/settings';
-import { saveSoundFont, type SoundFont, sha256Hex } from './store/soundfont';
+import { downloadSoundFont, saveSoundFont, SOUND_FONT_SOURCES, type SoundFont, sha256Hex } from './store/soundfont';
 
 export type State = 'empty' | 'stopped' | 'playing' | 'paused';
 
@@ -16,6 +16,8 @@ const keyProfile = (k: LevelKey) => Number(k.split('|')[0]) as Profile;
 
 const SCANNING_TEXT = "Checking the song's level...";
 const LOWERED_TEXT = 'Volume lowered';
+const LOADING_FONT_TEXT = 'Loading GM.SF2...';
+const NEEDS_FONT_TEXT = 'Windows 98 mode needs GM.SF2: use File > Locate GM.SF2...';
 
 export class PlayerModel {
   state: State = 'empty';
@@ -33,6 +35,9 @@ export class PlayerModel {
   private loadSeq = 0; // the latest rebuild; an older load's failure is ignored
   private openSeq = 0; // the latest file opened; an older one still being read is dropped
   private fontChain: Promise<unknown> = Promise.resolve();
+  /** The download of GM.SF2 while it runs: bytes so far, and the size if known. */
+  fontDownload: { received: number; total: number | null } | null = null;
+  private fontFetch: Promise<string | null> | null = null;
   /** FM seek limits for the loaded file, by mapper (worked out in a worker; see adlSeekLimit). */
   private seekLimits = new Map<MapperMode, Promise<number | null>>();
   private knownSeekLimits = new Map<MapperMode, number | null>();
@@ -64,7 +69,15 @@ export class PlayerModel {
 
   get resolvedMapper(): MapperMode | null { return this.midi?.resolve(this.mapper, this.profile) ?? null; }
 
-  get statusText(): string | null { return Date.now() < this.flashUntil ? this.flashText : null; }
+  get statusText(): string | null {
+    if (Date.now() >= this.flashUntil) return null;
+    const d = this.fontDownload;
+    if (this.flashText === LOADING_FONT_TEXT && d?.total) return `${LOADING_FONT_TEXT} ${percent(d.received, d.total)}%`;
+    return this.flashText;
+  }
+
+  /** Whether this build knows where to fetch GM.SF2 (else Windows 98 mode asks for it). */
+  get canFetchFont(): boolean { return SOUND_FONT_SOURCES.length > 0; }
 
   flash(text: string, seconds = 4) {
     this.flashText = text;
@@ -159,8 +172,18 @@ export class PlayerModel {
     if (!m) return;
     const seq = ++this.loadSeq;
     if (this.profile === Profile.Win98 && !this.soundFont) {
-      // Nothing to measure or play without the sound font.
-      this.failed(pos, 'Windows 98 mode needs GM.SF2: use File > Locate GM.SF2...');
+      if (this.fontDownload) {
+        // It's on its way: wait for it as for a level (useSoundFont reloads when it's here).
+        if (!(keepingAudio && this.out.hasRenderer)) {
+          this.out.clear();
+          this.pausedAt = pos;
+          this.state = next;
+        }
+        this.flash(LOADING_FONT_TEXT, 600);
+      } else {
+        // Nothing to measure or play without the sound font.
+        this.failed(pos, NEEDS_FONT_TEXT);
+      }
       this.measureOtherHardware(m);
       return;
     }
@@ -173,7 +196,7 @@ export class PlayerModel {
         this.state = next;
       }
       this.measureLevel(m, key, true);
-      this.flash(SCANNING_TEXT, 600);
+      this.flash(SCANNING_TEXT, 600); // (replacing LOADING_FONT_TEXT, if the font just came)
       this.measureOtherHardware(m);
       return;
     }
@@ -201,7 +224,7 @@ export class PlayerModel {
       });
     this.pausedAt = pos;
     this.state = next;
-    if (this.flashText === SCANNING_TEXT) this.clearFlash();
+    if (this.flashText === SCANNING_TEXT || this.flashText === LOADING_FONT_TEXT) this.clearFlash();
     if (this.announced !== key) {
       this.announced = key;
       const mg = maxGain(this.profile);
@@ -339,18 +362,51 @@ export class PlayerModel {
   }
 
   /** Remembers a sound font the visitor picked or dropped and switches to it. One at a time, so
-   *  the last one chosen wins, in storage too. */
-  adoptSoundFont(name: string, bytes: Uint8Array): Promise<{ stored: boolean }> {
+   *  the last one chosen wins, in storage too. `fetched`: the one fetched by itself, which never
+   *  replaces one already in use, and is announced only in Windows 98 mode. */
+  adoptSoundFont(name: string, bytes: Uint8Array, fetched = false): Promise<{ stored: boolean }> {
     const run = this.fontChain.then(async () => {
+      if (fetched && this.soundFont) return { stored: true };
       if (!isSoundFont(bytes)) throw new Error("it isn't a SoundFont (.SF2) or DLS file");
       const problem = await this.pool.checkFont(bytes); // before it can replace a working one
       if (problem) throw new Error(problem);
-      const { font, stored } = await saveSoundFont(bytes, name);
+      if (fetched && this.soundFont) return { stored: true }; // one was dropped meanwhile
+      const { font, stored } = await saveSoundFont(bytes, name, fetched);
       this.useSoundFont(font);
-      this.flash(stored ? `Using ${name}` : `Using ${name} for this visit: the browser wouldn't store it`, stored ? 4 : 8);
+      if (!fetched || this.profile === Profile.Win98) {
+        this.flash(stored ? `Using ${font.name}` : `Using ${font.name} for this visit: the browser wouldn't store it`, stored ? 4 : 8);
+      }
       return { stored };
     });
     this.fontChain = run.catch(() => {});
+    return run;
+  }
+
+  /** Downloads GM.SF2 from its sources and uses it, unless a sound font is already in use.
+   *  Resolves to null once one is in use, or to why it couldn't be had. One download at a time
+   *  (later calls share it); after a failure, the next call tries again. */
+  fetchSoundFont(): Promise<string | null> {
+    if (this.soundFont) return Promise.resolve(null);
+    if (!this.canFetchFont) return Promise.resolve('there is nowhere to get it from');
+    if (this.fontFetch) return this.fontFetch;
+    this.fontDownload = { received: 0, total: null };
+    const run = (async (): Promise<string | null> => {
+      let problem: string | null = null;
+      try {
+        const bytes = await downloadSoundFont((received, total) => { this.fontDownload = { received, total }; });
+        await this.adoptSoundFont('gm.sf2', bytes, true);
+      } catch (e) {
+        problem = e instanceof Error ? e.message : String(e);
+      }
+      await this.fontChain; // a dropped font still being checked may yet arrive
+      this.fontDownload = null;
+      this.fontFetch = null;
+      if (problem && !this.soundFont && this.profile === Profile.Win98 && this.midi) {
+        this.failed(this.position, `Couldn't load GM.SF2: ${problem}. Use File > Locate GM.SF2...`);
+      }
+      return this.soundFont ? null : problem ?? 'it was refused';
+    })();
+    this.fontFetch = run;
     return run;
   }
 
@@ -377,7 +433,7 @@ export class PlayerModel {
     const m = this.midi;
     if (!m) throw new Error('No file loaded');
     if (this.profile === Profile.Win98 && !this.soundFont) {
-      throw new Error('Windows 98 mode needs GM.SF2: use File > Locate GM.SF2...');
+      throw new Error(this.fontDownload ? 'GM.SF2 is still loading' : NEEDS_FONT_TEXT);
     }
     return this.pool.export(m.smf, this.profile, m.resolve(this.mapper, this.profile), this.cheapSpeakers,
       this.knownPeak(this.currentKey(m)), this.soundFont, progress);
@@ -391,6 +447,10 @@ function isSoundFont(b: Uint8Array): boolean {
   if (b.length < 12 || tag(0) !== 'RIFF' || !['sfbk', 'DLS '].includes(tag(8))) return false;
   const size = new DataView(b.buffer, b.byteOffset, b.byteLength).getUint32(4, true);
   return size + 8 <= b.length && size + 8 >= b.length - 1; // RIFF pads to an even length
+}
+
+function percent(received: number, total: number): number {
+  return Math.min(100, Math.floor((received * 100) / total));
 }
 
 function clampEnum(v: number, max: number): number {

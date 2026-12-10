@@ -112,10 +112,13 @@ test('File > Open, Export WAV, Help > About, Windows 98 prompt', async ({ page }
   await page.keyboard.press('Enter');
   expect((await state(page)).dialog).toBe(null);
 
-  await page.keyboard.press('3'); // no sound font yet: asks for one
+  await page.keyboard.press('3'); // no sound font, and it can't be fetched: asks for one
   await expect.poll(async () => (await state(page)).dialog).toBe('MessageBox');
-  await page.keyboard.press('Tab'); // Tab moves to Download, and screen readers hear it
-  await expect(page.locator('.status')).toContainText('Enter picks Download GM.SF2 (D)');
+  // Tab moves to the second button, and screen readers hear it: Locate after Try Again where it can
+  // be fetched, else Download after Locate.
+  const site = await page.evaluate(() => (window as any).retromidi.model.canFetchFont);
+  await page.keyboard.press('Tab');
+  await expect(page.locator('.status')).toContainText(site ? 'Enter picks Locate GM.SF2... (L)' : 'Enter picks Download GM.SF2 (D)');
   await page.keyboard.press('Escape');
   expect((await state(page)).dialog).toBe(null);
 });

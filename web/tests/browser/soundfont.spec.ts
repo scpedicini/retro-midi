@@ -1,11 +1,11 @@
-// Windows 98 mode end to end: the prompt, a dropped sound font, playing, remembering it across
-// visits, and an export identical to the Mac app's. Needs RETROMIDI_SF2 pointing at the gm.sf2
-// tests/fixtures/golden.json was made with.
+// Windows 98 mode end to end: the site's own GM.SF2 loading by itself, the prompt, a dropped sound
+// font, playing, remembering it across visits, and an export identical to the Mac app's. Needs
+// RETROMIDI_SF2 pointing at the gm.sf2 tests/fixtures/golden.json was made with.
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { expect, type Page, test } from '@playwright/test';
-import { dropFiles, dropFixture, openApp, repo } from './helpers';
+import { dropFiles, dropFixture, MIRROR_FONT, openApp, repo, SITE_FONT, serveSiteFont } from './helpers';
 
 const golden = JSON.parse(readFileSync(repo('tests/fixtures/golden.json'), 'utf8'));
 const sf2 = process.env.RETROMIDI_SF2 ? resolve(process.env.RETROMIDI_SF2) : null;
@@ -15,7 +15,177 @@ const look = (page: Page) => page.evaluate(() => {
   const { model, app } = (window as any).retromidi;
   return { state: model.state, profile: model.profile, font: model.soundFont?.name ?? null, position: model.position,
     dialog: app.dialog?.d.kind ?? null, status: app.view.statusLine, playing: model.out.loadedProfile,
-    file: model.fileName };
+    file: model.fileName, loading: model.fontDownload !== null, siteFont: model.canFetchFont };
+});
+
+/** Skips when the dev server was started without GM.SF2 sources (an already running `pnpm dev`). */
+async function needSiteFont(page: Page) {
+  test.skip(!(await look(page)).siteFont, 'the dev server has no GM_SOURCE; stop it and rerun');
+}
+
+/** A route handler that holds the request until `release` is called. */
+function held(answer: (route: import('@playwright/test').Route) => unknown) {
+  let release!: () => void;
+  const go = new Promise<void>(r => { release = r; });
+  return { handler: async (route: import('@playwright/test').Route) => { await go; await answer(route); }, release: () => release() };
+}
+
+test("GM.SF2 loads by itself in the background and is kept for the next visit", async ({ page }) => {
+  test.skip(!matches, 'set RETROMIDI_SF2 to the gm.sf2 in golden.json');
+  await openApp(page, '', serveSiteFont);
+  await needSiteFont(page);
+  await expect.poll(async () => (await look(page)).font, { timeout: 20_000 }).toBe('gm.sf2');
+  expect(await look(page)).toMatchObject({ dialog: null, profile: 0, loading: false });
+  expect((await look(page)).status ?? '').not.toMatch(/gm\.sf2/i); // nothing to say in Windows 3.1 mode
+
+  // Next visit: it's in the browser already, so no source is asked again.
+  let asked = 0;
+  for (const source of [MIRROR_FONT, SITE_FONT]) await page.route(source, route => { asked++; return route.fulfill({ status: 500 }); });
+  await page.reload();
+  await page.waitForSelector('body[data-ready="true"]', { state: 'attached' });
+  await page.evaluate(() => (window as any).retromidi.model.out.setMuted(true));
+  expect((await look(page)).font).toBe('gm.sf2');
+  await dropFixture(page, 'dual.mid');
+  await page.keyboard.press('3');
+  await expect.poll(async () => (await look(page)).playing, { timeout: 30_000 }).toBe(2);
+  expect((await look(page)).dialog).toBe(null);
+  expect(asked).toBe(0);
+});
+
+test('choosing Windows 98 while GM.SF2 is still loading shows a progress box, then plays', async ({ page }) => {
+  test.skip(!matches, 'set RETROMIDI_SF2 to the gm.sf2 in golden.json');
+  const slow = held(serveSiteFont);
+  await openApp(page, '', slow.handler);
+  await needSiteFont(page);
+  await page.evaluate(() => { (window as any).retromidi.model.remembersLevels = false; });
+  await dropFixture(page, 'dual.mid');
+  await expect.poll(async () => (await look(page)).state).toBe('playing');
+  await page.keyboard.press('3');
+  await expect.poll(async () => (await look(page)).dialog).toBe('ProgressDialog');
+  await expect(page.locator('.status')).toContainText('Loading GM.SF2');
+  expect((await look(page)).loading).toBe(true);
+  slow.release();
+  await expect.poll(async () => (await look(page)).dialog, { timeout: 20_000 }).toBe(null);
+  await expect.poll(async () => (await look(page)).playing, { timeout: 30_000 }).toBe(2);
+  expect(await look(page)).toMatchObject({ font: 'gm.sf2', state: 'playing', profile: 2 });
+});
+
+test('the first source with the right file wins; a wrong or missing one is skipped', async ({ page }) => {
+  test.skip(!matches, 'set RETROMIDI_SF2 to the gm.sf2 in golden.json');
+  await openApp(page); // both sources missing
+  await needSiteFont(page);
+  await expect.poll(async () => (await look(page)).loading).toBe(false);
+  let second = 0;
+  await page.route(SITE_FONT, route => { second++; return serveSiteFont(route); });
+  const fresh = async () => {
+    await page.evaluate(() => new Promise(done => {
+      const q = indexedDB.deleteDatabase('retromidi');
+      q.onsuccess = q.onerror = q.onblocked = () => done(null);
+    }));
+    await page.reload();
+    await page.waitForSelector('body[data-ready="true"]', { state: 'attached' });
+  };
+
+  // The first source has it: the second is never asked.
+  await page.route(MIRROR_FONT, serveSiteFont);
+  await fresh();
+  await expect.poll(async () => (await look(page)).font, { timeout: 20_000 }).toBe('gm.sf2');
+  expect(second).toBe(0);
+
+  // The first source has some other file: it's skipped for the second.
+  const junk = Buffer.alloc(4096, 0x55);
+  junk.write('RIFF', 0, 'latin1'); junk.writeUInt32LE(4088, 4); junk.write('sfbk', 8, 'latin1');
+  await page.route(MIRROR_FONT, route => route.fulfill({ body: junk }));
+  await fresh();
+  await expect.poll(async () => (await look(page)).font, { timeout: 20_000 }).toBe('gm.sf2');
+  expect(second).toBe(1);
+});
+
+test('after the first download failed, choosing Windows 98 tries again and the song keeps playing', async ({ page }) => {
+  test.skip(!matches, 'set RETROMIDI_SF2 to the gm.sf2 in golden.json');
+  await openApp(page); // the startup download gets a 404
+  await needSiteFont(page);
+  await expect.poll(async () => (await look(page)).loading).toBe(false);
+  await page.evaluate(() => { (window as any).retromidi.model.remembersLevels = false; });
+  await dropFixture(page, 'dual.mid');
+  await expect.poll(async () => (await look(page)).playing, { timeout: 30_000 }).toBe(0);
+  const slow = held(serveSiteFont);
+  await page.route(SITE_FONT, slow.handler);
+  await page.keyboard.press('3');
+  await expect.poll(async () => (await look(page)).dialog).toBe('ProgressDialog');
+  expect((await look(page)).state).toBe('playing'); // waiting for it, not stopped
+  slow.release();
+  await expect.poll(async () => (await look(page)).playing, { timeout: 30_000 }).toBe(2);
+  expect(await look(page)).toMatchObject({ state: 'playing', dialog: null, font: 'gm.sf2' });
+});
+
+test('leaving Windows 98 while GM.SF2 loads: when it fails, the song plays on', async ({ page }) => {
+  const slow = held(route => route.fulfill({ status: 404 }));
+  await openApp(page, '', slow.handler);
+  await needSiteFont(page);
+  await dropFixture(page, 'dual.mid');
+  await expect.poll(async () => (await look(page)).playing, { timeout: 30_000 }).toBe(0);
+  await page.keyboard.press('3');
+  await expect.poll(async () => (await look(page)).dialog).toBe('ProgressDialog');
+  await page.keyboard.press('Escape'); // closing the box doesn't stop the download
+  await page.keyboard.press('2');
+  await expect.poll(async () => (await look(page)).playing, { timeout: 30_000 }).toBe(1);
+  slow.release();
+  await expect.poll(async () => (await look(page)).loading, { timeout: 20_000 }).toBe(false);
+  const before = (await look(page)).position;
+  await expect.poll(async () => (await look(page)).position, { timeout: 10_000 }).toBeGreaterThan(before + 0.2);
+  expect(await look(page)).toMatchObject({ state: 'playing', profile: 1, dialog: null });
+});
+
+test('a song dropped on the progress box leaves it up, and a failure still offers Try Again', async ({ page }) => {
+  const slow = held(route => route.fulfill({ status: 404 }));
+  await openApp(page, '', slow.handler);
+  await needSiteFont(page);
+  await page.keyboard.press('3');
+  await expect.poll(async () => (await look(page)).dialog).toBe('ProgressDialog');
+  await dropFixture(page, 'dual.mid');
+  await expect.poll(async () => (await look(page)).file).toBe('DUAL.MID');
+  expect((await look(page)).dialog).toBe('ProgressDialog');
+  slow.release();
+  await expect.poll(async () => (await look(page)).dialog, { timeout: 20_000 }).toBe('MessageBox');
+  await expect(page.locator('.status')).toContainText('Try Again');
+});
+
+test('a failed GM.SF2 download offers Try Again, which loads it', async ({ page }) => {
+  await openApp(page); // the site's copy answers 404
+  await needSiteFont(page);
+  await page.keyboard.press('3');
+  await expect.poll(async () => (await look(page)).dialog).toBe('MessageBox');
+  await expect(page.locator('.status')).toContainText("Couldn't load GM.SF2");
+  await expect(page.locator('.status')).toContainText('404');
+  expect((await look(page)).font).toBe(null);
+
+  // A download that isn't a sound font is refused the same way.
+  await page.route(SITE_FONT, route => route.fulfill({ body: Buffer.from('<!doctype html><p>not a sound font') }));
+  await page.keyboard.press('t');
+  await expect(page.locator('.status')).toContainText("the file wasn't the right GM.SF2"); // the new prompt says why
+  expect(await look(page)).toMatchObject({ dialog: 'MessageBox', font: null });
+
+  test.skip(!matches, 'set RETROMIDI_SF2 to the gm.sf2 in golden.json (for the rest)');
+  await page.route(SITE_FONT, serveSiteFont);
+  await page.keyboard.press('t');
+  await expect.poll(async () => (await look(page)).font, { timeout: 20_000 }).toBe('gm.sf2');
+  expect((await look(page)).dialog).toBe(null);
+});
+
+test('a sound font dropped while GM.SF2 loads wins over it', async ({ page }) => {
+  test.skip(!matches, 'set RETROMIDI_SF2 to the gm.sf2 in golden.json');
+  const slow = held(serveSiteFont);
+  await openApp(page, '', slow.handler);
+  await needSiteFont(page);
+  await page.keyboard.press('3');
+  await expect.poll(async () => (await look(page)).dialog).toBe('ProgressDialog');
+  await dropFixture(page, sf2!, 'mine.sf2');
+  await expect.poll(async () => (await look(page)).font, { timeout: 20_000 }).toBe('mine.sf2');
+  expect((await look(page)).dialog).toBe(null);
+  slow.release();
+  await expect.poll(async () => (await look(page)).loading, { timeout: 20_000 }).toBe(false);
+  expect((await look(page)).font).toBe('mine.sf2');
 });
 
 test('a dropped GM.SF2 plays Windows 98, is remembered, and exports like the Mac', async ({ page }) => {

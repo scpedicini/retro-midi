@@ -14,7 +14,9 @@ export default defineConfig({
   workers: 1,
   reporter: [['list']],
   use: { baseURL: external ?? 'http://localhost:7723' },
-  webServer: external ? undefined : { command: 'pnpm exec vite --port 7723 --strictPort --bypass-lock', url: 'http://localhost:7723', reuseExistingServer: true },
+  // GM.SF2's two sources, which the tests answer themselves (helpers.ts: 404 unless a test serves it).
+  webServer: external ? undefined : { command: 'pnpm exec vite --port 7723 --strictPort --bypass-lock', url: 'http://localhost:7723',
+    reuseExistingServer: true, env: { GM_SOURCE: '/mirror/gm.sf2\n/gm.sf2' } },
   projects: [
     // The browser's normal autoplay rules: sound may only start after a click or key press.
     { name: 'chromium-autoplay', testMatch: 'autoplay.spec.ts', use: { ...devices['Desktop Chrome'], launchOptions: { args: ['--mute-audio', '--autoplay-policy=document-user-activation-required'] } } },

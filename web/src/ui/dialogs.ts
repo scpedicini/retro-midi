@@ -1,12 +1,12 @@
 // Windows 3.1-style modal dialogs drawn in the same pixels as the main window: the About box
-// (port of AboutDialog.swift) and a message box with up to three buttons.
+// (port of AboutDialog.swift), a message box with up to three buttons, and a progress box.
 import { IRect, Pal, PixelCanvas } from './canvas';
 import { appIcon, button, caption, controlBox, mnemonic, wrap } from './widgets';
 
 /** A dialog the page shows over the window. Coordinates are in the dialog's bitmap. */
 export interface Dialog {
   /** Which dialog this is, by a name that survives minification (the tests read it). */
-  readonly kind: 'AboutDialog' | 'MessageBox';
+  readonly kind: 'AboutDialog' | 'MessageBox' | 'ProgressDialog';
   readonly canvas: PixelCanvas;
   /** What it says, for screen readers. */
   readonly text: string;
@@ -17,6 +17,8 @@ export interface Dialog {
   pointerUp(x: number, y: number): void;
   pointerCancel(): void;
   keyDown(key: string): boolean;
+  /** Changes whenever it would draw differently on its own (the page redraws then). */
+  signature?(): string;
   /** Called with the chosen button's index (or null for Esc / the control box). */
   onClose: (choice: number | null) => void;
 }
@@ -169,12 +171,14 @@ export class AboutDialog extends PixelDialog {
 
 /** A message with a bold first line and up to three buttons; the first is the default. */
 export class MessageBox extends PixelDialog {
-  readonly kind = 'MessageBox';
+  readonly kind: Dialog['kind'] = 'MessageBox';
   readonly canvas: PixelCanvas;
   private lines: [string, boolean][] = [];
   private static readonly W = 304;
+  /** Where the text ends, and where anything a subclass adds (`extra` pixels high) goes. */
+  protected textBottom: number;
 
-  constructor(private title: string, heading: string, body: string, labels: string[]) {
+  constructor(private title: string, heading: string, body: string, labels: string[], extra = 0) {
     super();
     const w = MessageBox.W, probe = new PixelCanvas(1, 1);
     this.words = [heading + '.', body];
@@ -182,7 +186,8 @@ export class MessageBox extends PixelDialog {
     this.lines.push(['', false]);
     this.lines.push(...wrap(probe, body, w - TEXT_X - 14).map((l): [string, boolean] => [l, false]));
     const textH = this.lines.reduce((s, [t]) => s + (t === '' ? 6 : 12), 0);
-    const h = 20 + 12 + Math.max(textH, 32) + 14 + 24 + 10;
+    this.textBottom = 32 + Math.max(textH, 32);
+    const h = this.textBottom + extra + 14 + 24 + 10;
     this.canvas = new PixelCanvas(w, h);
     const widths = labels.map(l => Math.max(64, probe.textWidth(l.replaceAll('&', '')) + 16));
     const gap = 8, total = widths.reduce((a, b) => a + b, 0) + gap * (labels.length - 1);
@@ -205,5 +210,54 @@ export class MessageBox extends PixelDialog {
       y += 12;
     }
     this.drawButtons();
+  }
+}
+
+/** A message box with a progress gauge, like Windows 3.1 Setup's: a navy bar filling a white one,
+ *  with the percentage in the middle drawn white where the bar has reached it. Its one button
+ *  closes it; whatever it shows carries on. */
+export class ProgressDialog extends MessageBox {
+  readonly kind = 'ProgressDialog';
+  private static readonly BAR_H = 18;
+
+  /** `read` gives the progress now: bytes so far and the size if known (null: finished). */
+  constructor(title: string, heading: string, body: string, label: string,
+    private read: () => { received: number; total: number | null } | null) {
+    super(title, heading, body, [label], 8 + ProgressDialog.BAR_H);
+  }
+
+  /** "45%", or the amount so far when the size isn't known. */
+  private progressText(): string {
+    const p = this.read();
+    if (!p) return '100%';
+    if (p.total) return `${Math.min(100, Math.floor((p.received * 100) / p.total))}%`;
+    return `${(p.received / 1048576).toFixed(1)} MB`;
+  }
+
+  private fraction(): number {
+    const p = this.read();
+    if (!p) return 1;
+    return p.total ? Math.min(1, p.received / p.total) : 0;
+  }
+
+  get text() { return `${super.text} ${this.progressText()} loaded.`; }
+
+  signature() { return `${this.progressText()}|${Math.round(this.fraction() * 1000)}`; }
+
+  render(active: boolean) {
+    super.render(active);
+    const c = this.canvas, x = 52, y = this.textBottom + 8, w = c.width - x - 14, h = ProgressDialog.BAR_H;
+    c.frame(new IRect(x, y, w, h), Pal.black);
+    c.fill(x + 1, y + 1, w - 2, h - 2, Pal.white);
+    const label = this.progressText();
+    c.text(label, x + ((w - c.textWidth(label)) >> 1), y + ((h - 12) >> 1) + 1, Pal.black);
+    // The filled part: navy, with the text in it turned white.
+    const filled = Math.round((w - 2) * this.fraction());
+    for (let yy = y + 1; yy < y + h - 1; yy++) {
+      for (let xx = x + 1; xx < x + 1 + filled; xx++) {
+        const i = yy * c.width + xx;
+        c.pixels[i] = c.pixels[i] === Pal.black ? Pal.white : Pal.navy;
+      }
+    }
   }
 }

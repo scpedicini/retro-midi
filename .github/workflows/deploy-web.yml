@@ -18,6 +18,7 @@
 #
 # Required repo secrets (all secrets, never variables): SSH_HOST, SSH_USERNAME, SSH_KEY,
 # SSH_KNOWN_HOSTS, DEPLOY_BASE. DEPLOY_BASE is the site's Caddy `root` without `/current`.
+# Optional: GM_SOURCE (see "Check GM.SF2 sources").
 
 name: Deploy web
 
@@ -77,6 +78,56 @@ jobs:
         working-directory: web
         run: pnpm engines
 
+      # GM_SOURCE lists where visitors' browsers fetch Windows 98 mode's GM.SF2 from, one URL per line,
+      # best first. The build writes the list into the page (vite.config.ts); the file itself never
+      # touches this server. Each source is checked here as the page would use it: the exact file the
+      # golden renders were made with, readable by other sites (CORS), and allowed by the site's
+      # security policy (connect-src). A bad source is only a warning, since the page skips it. The
+      # first good one also lets the unit tests check Windows 98. Sources are named by number only:
+      # this repo's Actions logs are public.
+      - name: Check GM.SF2 sources
+        env:
+          GM_SOURCE: ${{ secrets.GM_SOURCE }}
+        run: |
+          set -euo pipefail
+          mapfile -t sources < <(printf '%s\n' "${GM_SOURCE:-}" | tr -d '\r' | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' | grep -v '^$' || true)
+          if [ "${#sources[@]}" = 0 ]; then
+            echo "::warning::GM_SOURCE is not set: Windows 98 mode will ask visitors for GM.SF2"
+            exit 0
+          fi
+          want="$(jq -r .sf2 tests/fixtures/golden.json)"
+          csp="$(curl -fsSI --max-time 15 "$SITE_URL/" 2>/dev/null | tr -d '\r' | grep -i '^content-security-policy:' || true)"
+          connect="$(grep -oiE "connect-src[^;]*" <<< "$csp" || true)"
+          good=0
+          for i in "${!sources[@]}"; do
+            n=$((i + 1)) url="${sources[$i]}" f="$RUNNER_TEMP/gm-$((i + 1)).sf2" h="$RUNNER_TEMP/gm-$((i + 1)).headers"
+            if [[ ! "$url" =~ ^https://[^/]+/ ]]; then echo "::warning::GM.SF2 source $n isn't an https:// URL"; continue; fi
+            if ! res="$(curl -fsL --proto-redir =https --retry 3 --retry-all-errors --retry-delay 5 --max-time 120 \
+                -H "Origin: $SITE_URL" -D "$h" -o "$f" -w '%{http_code} %{url_effective}' "$url" 2>/dev/null)"; then
+              echo "::warning::GM.SF2 source $n: download failed (HTTP ${res%% *})"; continue
+            fi
+            final="${res#* }" # where a redirect ended up: the browser needs that host allowed and readable too
+            got="$(sha256sum "$f" | cut -d' ' -f1)"
+            if [ "$got" != "$want" ]; then echo "::warning::GM.SF2 source $n: SHA-256 $got, golden.json expects $want"; continue; fi
+            # -D keeps every response's headers; the final one's are what the browser reads.
+            if ! tr -d '\r' < "$h" | awk 'BEGIN { RS = "" } { last = $0 } END { print last }' \
+                | grep -qiE "^access-control-allow-origin: *(\*|$SITE_URL) *$"; then
+              echo "::warning::GM.SF2 source $n: no CORS header (Access-Control-Allow-Origin), so browsers can't read it"; continue
+            fi
+            allowed=1
+            for u in "$url" "$final"; do
+              origin="$(grep -oE '^https://[^/]+' <<< "$u" || true)"
+              [[ -n "$origin" && " $connect " == *" $origin "* ]] || allowed=0
+            done
+            if [ "$allowed" = 0 ]; then
+              echo "::warning::GM.SF2 source $n: the site's security policy (connect-src, in the Caddy config) doesn't allow its host (or where it redirects)"; continue
+            fi
+            echo "ok   GM.SF2 source $n"
+            good=$((good + 1))
+            if [ "$good" = 1 ]; then echo "RETROMIDI_SF2=$f" >> "$GITHUB_ENV"; fi
+          done
+          if [ "$good" = 0 ]; then echo "::warning::no GM.SF2 source works: Windows 98 mode will ask visitors for the file"; fi
+
       # Never deploy a tree the checks would fail. The unit tests include byte-for-byte parity with
       # the Mac app's renders (tests/fixtures/golden.json).
       - name: Check (types, tests)
@@ -88,6 +139,8 @@ jobs:
 
       - name: Build
         working-directory: web
+        env:
+          GM_SOURCE: ${{ secrets.GM_SOURCE }}
         run: pnpm build
 
       - name: Check the build
@@ -96,8 +149,9 @@ jobs:
           test -f "$BUILD_DIR/index.html" || { echo "::error::$BUILD_DIR/index.html is missing"; exit 1; }
           # Every /assets/ file that the page or any script references must be in the bundle: the
           # page names the entry script, which names the worker, the audio worklet and the engines.
-          # (Scripts name each other as /assets/x.js or, for split chunks, "./x.js".)
-          refs="$({ cat "$BUILD_DIR/index.html" "$BUILD_DIR"/assets/*.js | grep -oE '/assets/[A-Za-z0-9_.-]+' || true
+          # (Scripts name each other as /assets/x.js or, for split chunks, "./x.js".) Only paths that start
+          # a string: a full URL elsewhere (a GM.SF2 source) may contain /assets/ too.
+          refs="$({ cat "$BUILD_DIR/index.html" "$BUILD_DIR"/assets/*.js | grep -oE "[\"'\`(]/assets/[A-Za-z0-9_.-]+" | cut -c2- || true
                     cat "$BUILD_DIR"/assets/*.js | grep -oE "[\"'\`]\./[A-Za-z0-9_-]+\.(js|mjs|css|wasm)[\"'\`]" | sed -E "s|^.\./|/assets/|; s|.$||" || true
                   } | sort -u)"
           for kind in index worker worklet engines; do
@@ -109,6 +163,10 @@ jobs:
           # Nothing unhashed in assets/ (Caddy caches everything there forever).
           if find "$BUILD_DIR/assets" -type f | grep -vE -- '-[A-Za-z0-9_-]{8}\.[a-z0-9]+$'; then
             echo "::error::unhashed files in assets/ (listed above)"; exit 1
+          fi
+          # GM.SF2 is never part of the site; the page fetches it from elsewhere.
+          if find "$BUILD_DIR" -iname '*.sf2' -o -iname '*.dls' | grep .; then
+            echo "::error::a sound bank is in the build (listed above); it must not be served from here"; exit 1
           fi
           # The page's other files (icons, and the share images it names by full address).
           while IFS= read -r a; do

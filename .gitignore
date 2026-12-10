@@ -23,6 +23,8 @@ DerivedData/
 node_modules/
 web/dist/
 web/engines/dist/
+# Windows 98's sound bank: never in the repo or on the site
+web/public/gm.sf2
 .vite/
 *.tsbuildinfo
 coverage/
