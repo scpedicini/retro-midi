@@ -14,7 +14,7 @@ export default defineConfig({
   workers: 1,
   reporter: [['list']],
   use: { baseURL: external ?? 'http://localhost:7723' },
-  webServer: external ? undefined : { command: 'pnpm exec vite --port 7723 --strictPort', url: 'http://localhost:7723', reuseExistingServer: true },
+  webServer: external ? undefined : { command: 'pnpm exec vite --port 7723 --strictPort --bypass-lock', url: 'http://localhost:7723', reuseExistingServer: true },
   projects: [
     // The browser's normal autoplay rules: sound may only start after a click or key press.
     { name: 'chromium-autoplay', testMatch: 'autoplay.spec.ts', use: { ...devices['Desktop Chrome'], launchOptions: { args: ['--mute-audio', '--autoplay-policy=document-user-activation-required'] } } },

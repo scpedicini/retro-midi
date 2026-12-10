@@ -144,5 +144,5 @@ export function appIcon(c: PixelCanvas, x: number, y: number) {
   c.fill(x + 17, y + 14, 2, 8, Pal.black);
   c.fill(x + 19, y + 14, 2, 1, Pal.black); c.fill(x + 20, y + 15, 2, 1, Pal.black);
   c.fill(x + 21, y + 16, 2, 2, Pal.black); c.fill(x + 21, y + 18, 1, 1, Pal.black);
-  c.fill(x + 13, y + 21, 5, 3, Pal.black); c.fill(x + 14, y + 20, 4, 1, Pal.black); c.fill(x + 13, y + 24, 4, 1, Pal.black);
+  c.fill(x + 13, y + 21, 5, 3, Pal.black); c.fill(x + 14, y + 20, 4, 1, Pal.black);
 }

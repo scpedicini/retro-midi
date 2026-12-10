@@ -110,6 +110,10 @@ jobs:
           if find "$BUILD_DIR/assets" -type f | grep -vE -- '-[A-Za-z0-9_-]{8}\.[a-z0-9]+$'; then
             echo "::error::unhashed files in assets/ (listed above)"; exit 1
           fi
+          # The page's other files (icons, and the share images it names by full address).
+          while IFS= read -r a; do
+            [ "$a" = / ] || test -f "$BUILD_DIR$a" || { echo "::error::index.html names $a, which isn't in the build"; exit 1; }
+          done < <(grep -oE "(href=\"|content=\"$SITE_URL)/[^\"]*" "$BUILD_DIR/index.html" | sed -E "s|^(href=\"\|content=\"$SITE_URL)||" | sort -u)
 
       # The release id as a file in the site. The last step fetches it from the live site: a plain
       # 200 only proves that something is being served, not that it is this release. No file
@@ -367,11 +371,13 @@ jobs:
             fi
           done < "$BUILD_DIR/_own-assets"
 
-          # A stable-name file: cached a day, never immutable.
-          read -r code cc _ < <(probe "/favicon.png?cb=$cb")
-          if [ "$code" = 200 ] && [[ ",$cc," =~ ,max-age=86400, ]] && [[ "$cc" != *immutable* ]]; then
-            echo "ok   /favicon.png is 200, max-age=86400"; else
-            err "/favicon.png returned $code with Cache-Control '$cc', expected 200 max-age=86400 (not immutable)"; fi
+          # The stable-name files (icons, share images): found, cached a day, never immutable.
+          while IFS= read -r f; do
+            read -r code cc _ < <(probe "/$f?cb=$cb")
+            if [ "$code" = 200 ] && [[ ",$cc," =~ ,max-age=86400, ]] && [[ "$cc" != *immutable* ]]; then
+              echo "ok   /$f is 200, max-age=86400"; else
+              err "/$f returned $code with Cache-Control '$cc', expected 200 max-age=86400 (not immutable)"; fi
+          done < <(find "$BUILD_DIR" -maxdepth 1 -type f ! -name index.html ! -name '_*' -printf '%f\n')
 
           # A missing file is a real 404 that says no-store. No header at all isn't enough:
           # Cloudflare keeps a 404 without one for a few minutes. (The Caddy block's
