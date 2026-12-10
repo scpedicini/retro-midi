@@ -70,7 +70,7 @@ test('choosing Windows 98 while GM.SF2 is still loading shows a progress box, th
   expect(await look(page)).toMatchObject({ font: 'gm.sf2', state: 'playing', profile: 2 });
 });
 
-test('GM.SF2 starts downloading at once, without waiting for the engines', async ({ page }) => {
+test("GM.SF2's download waits for the engines' (on a slow connection it would hold them back)", async ({ page }) => {
   test.skip(!!process.env.PW_BASE_URL, "needs the test server's GM.SF2 sources");
   await serveFixtures(page);
   let engines!: () => void;
@@ -80,13 +80,14 @@ test('GM.SF2 starts downloading at once, without waiting for the engines', async
     if (route.request().resourceType() === 'fetch') await enginesHeld;
     await route.continue();
   });
-  await page.route(SITE_FONT, route => route.fulfill({ status: 404 }));
-  const asked = page.waitForRequest(req => new URL(req.url()).pathname === '/mirror/gm.sf2', { timeout: 15_000 });
-  await page.route(MIRROR_FONT, route => route.fulfill({ status: 404 }));
+  let asked = 0;
+  for (const source of [MIRROR_FONT, SITE_FONT]) await page.route(source, route => { asked++; return route.fulfill({ status: 404 }); });
   await page.goto('/', { waitUntil: 'commit' }); // the page's script waits for the engines, so load would too
-  await asked; // while the engines are still held back
+  await page.waitForTimeout(1500);
+  expect(asked).toBe(0); // not while the engines are still coming
   engines();
   await page.waitForSelector('body[data-ready="true"]', { state: 'attached' });
+  await expect.poll(() => asked).toBeGreaterThan(0); // then at once
 });
 
 test('the first source with the right file wins; a wrong or missing one is skipped', async ({ page }) => {

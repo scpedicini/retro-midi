@@ -104,20 +104,16 @@ export function keepStorage() {
 }
 
 /** A GM.SF2 download under way: `bytes` settles when it's done, and `received`/`total` say how far it
- *  has got (`total` is null when the size isn't known). Started as early as possible (boot.ts). */
+ *  has got (`total` is null when the size isn't known). */
 export class FontDownload {
   received = 0;
   total: number | null = null;
   readonly bytes: Promise<Uint8Array>;
-  private stop = new AbortController();
 
   constructor(sources: readonly string[] = SOUND_FONT_SOURCES, hash: string | null = SOUND_FONT_SHA256, timing?: Partial<Timing>) {
-    this.bytes = downloadSoundFont((received, total) => { this.received = received; this.total = total; }, sources, hash,
-      timing, this.stop.signal);
+    this.bytes = downloadSoundFont((received, total) => { this.received = received; this.total = total; }, sources, hash, timing);
     this.bytes.catch(() => {}); // whoever waits for it hears of a failure; it's not unhandled meanwhile
   }
-
-  cancel() { this.stop.abort(); }
 }
 
 /** How downloadSoundFont paces itself, in milliseconds. */

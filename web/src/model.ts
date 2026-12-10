@@ -384,13 +384,12 @@ export class PlayerModel {
 
   /** Downloads GM.SF2 from its sources and uses it, unless a sound font is already in use.
    *  Resolves to null once one is in use, or to why it couldn't be had. One download at a time
-   *  (later calls share it); after a failure, the next call tries again. `started`: one boot.ts
-   *  began before the model existed. */
-  fetchSoundFont(started?: FontDownload): Promise<string | null> {
+   *  (later calls share it); after a failure, the next call tries again. */
+  fetchSoundFont(): Promise<string | null> {
     if (this.soundFont) return Promise.resolve(null);
     if (!this.canFetchFont) return Promise.resolve('there is nowhere to get it from');
     if (this.fontFetch) return this.fontFetch;
-    const download = started ?? new FontDownload();
+    const download = new FontDownload();
     this.fontDownload = download;
     const run = (async (): Promise<string | null> => {
       let problem: string | null = null;
