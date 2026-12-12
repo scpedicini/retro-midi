@@ -36,7 +36,8 @@ test('the window, its menus and About match the Mac app', async ({ page }, info)
           const bytes = new Uint8Array(await (await fetch('/fixtures/' + c.file)).arrayBuffer());
           m.loadForPreview(c.as ?? c.file, bytes);
         }
-        const view = new PixelView(m, app);
+        // Compare the shared menu items. The browser adds samples and File Info (folder.spec.ts).
+        const view = new PixelView(m, { scale: app.scale, active: app.active, notice: null, webFileItems: [] });
         if (c.menu) {
           const [id, hover] = c.menu.split(':');
           view.previewMenu(id === 'c' ? 'control' : Number(id), hover === undefined ? null : Number(hover));

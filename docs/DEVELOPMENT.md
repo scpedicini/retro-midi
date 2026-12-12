@@ -83,12 +83,32 @@ tests also check Windows 98. To compare a real song with a Mac render, use
 
 The pixel tests compare the web window with the Mac app's drawing of the states in
 `tests/fixtures/snapshots/cases.json`. After changing how the window looks, run `tests/make-snapshots.sh`
-and commit the PNGs. Text is drawn from `assets/glyphs.txt` on both platforms; edit it (or regenerate it
+and commit the PNGs. The browser tests cover the extra web File menu items separately.
+Text is drawn from `assets/glyphs.txt` on both platforms; edit it (or regenerate it
 with `--glyph-atlas`, which draws from Geneva) to change a character.
 
 `PW_BASE_URL=http://localhost:PORT pnpm test:browser` runs the browser tests (all but the pixel tests,
 which need the dev server) against a build served some other way, such as `web/dist` behind the
 production Caddy block. Use localhost or HTTPS: browsers only allow audio worklets on a secure origin.
+
+### Adding albums to the web desktop
+
+Drag a folder of MIDI files into `web/samples/`. Each folder with songs gets a desktop icon
+named after the folder. Keep the songs directly inside it, one level below `web/samples/`.
+For example, `web/samples/Night Drive/01 Intro.mid` and `web/samples/Night Drive/02 City Lights.mid`
+appear together in **Night Drive**. Remove the whole `Sample MIDIs` folder to retire the examples.
+The files go into the web build and become public when deployed. Dropping a file onto the running
+player only plays it locally.
+
+The player accepts .mid, .midi, .rmi, .kar and .smf files. It sorts filenames in natural order
+(2 before 10). For a different order, folder title or per-song hardware settings, add an optional
+`samples.json` next to the songs. See [the example](../web/samples/Sample%20MIDIs/samples.json)
+and [the supported settings](../web/src/samples.ts). Listed filenames must match exactly.
+Unlisted tracks follow the listed ones and use the player's current settings.
+
+The caption uses the sequence name in the first MIDI track, falling back to the filename.
+For credits, add text events such as `Composer: Shaun Pedicini`, `Author: ...` or `Artist: ...`
+at the start of that track. **File → File Info** shows those credits and any copyright notice.
 
 ### Deploying the website
 

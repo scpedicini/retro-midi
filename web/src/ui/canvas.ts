@@ -22,6 +22,8 @@ export const Pal = {
   dark: rgb(0x80, 0x80, 0x80),
   navy: rgb(0, 0, 0x80),
   teal: rgb(0, 0x80, 0x80),
+  yellow: rgb(0xff, 0xff, 0),
+  olive: rgb(0x80, 0x80, 0),
 } as const;
 
 export class IRect {

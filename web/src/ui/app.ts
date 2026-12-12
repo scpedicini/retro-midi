@@ -5,11 +5,13 @@
 // instead of the Mac's panels (file pickers, downloads).
 import { Profile } from '../core/profile';
 import type { PlayerModel } from '../model';
+import { DEFAULT_TITLE, type Sample, type SampleFolder, SAMPLES } from '../samples';
 import { settings } from '../store/settings';
 import { DOWNLOAD_PAGE, keepStorage } from '../store/soundfont';
 import { Pal, PixelCanvas } from './canvas';
-import { AboutDialog, type Dialog, MessageBox, ProgressDialog } from './dialogs';
-import { H, type Host, type Key, MIDI_EXTENSIONS, PixelView, W } from './view';
+import { AboutDialog, type Dialog, FileInfoDialog, MessageBox, ProgressDialog } from './dialogs';
+import { dragIcon, drawFolderIcon, type FolderAction, FolderWindow, ICON_H, ICON_W } from './folder';
+import { H, type Host, type Key, type MenuEntry, MIDI_EXTENSIONS, PixelView, W } from './view';
 import { appIcon } from './widgets';
 
 const SOUND_FONT_EXTENSIONS = ['sf2', 'dls']; // FluidSynth is built without SF3's decoder
@@ -48,10 +50,20 @@ class Layer {
   }
 }
 
+class FolderLayer extends Layer {
+  normalX = 0;
+  normalY = 0;
+  constructor(readonly folder: FolderWindow) { super(folder.canvas); }
+}
+
+interface AlbumIcon { album: SampleFolder; layer: Layer }
+
 /** Who gets a pointer's events from its press to its release. */
 type Grab =
   | { kind: 'window' | 'dialog'; id: number }
-  | { kind: 'icon'; id: number; touch: boolean }
+  | { kind: 'folder'; id: number; layer: FolderLayer; song?: Sample; x: number; y: number }
+  | { kind: 'song'; id: number; song: Sample; ghost: Layer }
+  | { kind: 'icon'; id: number; touch: boolean; icon?: AlbumIcon }
   | { kind: 'drag'; id: number; layer: Layer; dx: number; dy: number };
 
 export class App implements Host {
@@ -62,6 +74,19 @@ export class App implements Host {
   private win: Layer;
   private icon: Layer;
   private iconSelected = false;
+  private albums: SampleFolder[] = [];
+  private icons: AlbumIcon[] = [];
+  private selectedIcon?: AlbumIcon;
+  private minimizedFolders = new Map<SampleFolder | null, FolderLayer>();
+  /** Back to front, shared by painting and hit testing. */
+  private windows: Layer[] = [];
+  private get top() { return this.windows.at(-1); }
+  private windowAt(x: number, y: number) {
+    for (let i = this.windows.length - 1; i >= 0; i--) {
+      if (this.windows[i].contains(x, y)) return this.windows[i];
+    }
+    return undefined;
+  }
   private dialog: { d: Dialog; layer: Layer } | null = null;
   private minimized = false;
   scale: number;
@@ -88,6 +113,7 @@ export class App implements Host {
     this.win = new Layer(this.view.canvas);
     this.icon = new Layer(new PixelCanvas(72, 52));
     this.icon.hidden = true;
+    this.setSamples(SAMPLES);
 
     const s = this.screen;
     s.className = 'screen';
@@ -121,7 +147,7 @@ export class App implements Host {
 
   // Host
 
-  get active() { return this.dialog === null; }
+  get active() { return this.dialog === null && this.top === this.win; }
 
   /** Browsers hold sound back until the page is clicked; say so while that's what's happening. */
   get notice() { return this.model.state === 'playing' && !this.model.out.running ? CLICK_HINT : null; }
@@ -139,6 +165,7 @@ export class App implements Host {
     this.win.hidden = true;
     this.icon.hidden = false;
     this.iconSelected = true;
+    this.removeWindow(this.win);
     this.redraw();
   }
 
@@ -146,6 +173,7 @@ export class App implements Host {
     this.minimized = false;
     this.win.hidden = false;
     this.icon.hidden = true;
+    this.raise(this.win);
     this.redraw();
   }
 
@@ -153,15 +181,40 @@ export class App implements Host {
 
   openFile() { this.openInput.click(); }
 
+  get webFileItems(): MenuEntry[] {
+    const items: MenuEntry[] = [];
+    if (this.albums.length) {
+      const single = this.albums.length === 1;
+      const title = single ? (this.albums[0].title === DEFAULT_TITLE ? '&Sample MIDIs' : 'Open &Album') : '&Albums...';
+      items.push({ title, action: () => this.openFolder(single ? this.albums[0] : null) });
+    }
+    items.push({ title: 'File &Info...', enabled: !!this.model.midi, action: () => {
+      const { fileName, midi } = this.model;
+      if (fileName && midi) this.showDialog(new FileInfoDialog(fileName, midi), () => {});
+    } });
+    return items;
+  }
+
   locateSoundFont() { this.fontInput.click(); }
 
   showAbout() { this.showDialog(new AboutDialog(this.version), () => {}); }
 
   chooseProfile(p: Profile) {
+    this.beforeProfile(p);
+    this.model.setProfile(p);
+    this.afterProfile(p);
+  }
+
+  /** Retries a failed GM.SF2 download before Windows 98 is chosen, so the song waits for it instead
+   *  of stopping. */
+  private beforeProfile(p: Profile) {
     const m = this.model;
-    // Retry a failed download before switching, so the song waits for it instead of stopping.
     if (p === Profile.Win98 && !m.soundFont && m.canFetchFont) m.fetchSoundFont();
-    m.setProfile(p);
+  }
+
+  /** Once Windows 98 is chosen: shows GM.SF2 loading, or asks for it. */
+  private afterProfile(p: Profile) {
+    const m = this.model;
     if (p !== Profile.Win98) return;
     keepStorage(); // the visitor just chose the mode that needs the 3 MB file kept
     if (m.soundFont) return;
@@ -235,6 +288,112 @@ export class App implements Host {
       else if (choice === (retry ? 1 : 0)) this.locateSoundFont();
       else if (!retry && choice === 1) window.open(DOWNLOAD_PAGE, '_blank', 'noopener');
     });
+  }
+
+  // The desktop and album windows
+
+  setSamples(albums: SampleFolder[]) {
+    this.cancelPointer();
+    this.windows = this.minimized ? [] : [this.win];
+    this.minimizedFolders.clear();
+    this.albums = albums.filter(a => a.songs.length);
+    this.icons = this.albums.map(album => ({ album, layer: new Layer(new PixelCanvas(ICON_W, ICON_H)) }));
+    this.selectedIcon = undefined;
+    if (this.placed) this.layout();
+  }
+
+  private removeWindow(layer: Layer) {
+    this.windows = this.windows.filter(l => l !== layer);
+  }
+
+  private raise(layer: Layer) {
+    if (this.top === layer) return;
+    if (this.top instanceof FolderLayer) this.top.folder.pointerCancel();
+    this.removeWindow(layer);
+    this.windows.push(layer);
+  }
+
+  private openFolder(album: SampleFolder | null) {
+    this.view.closeMenu();
+    const existing = this.windows.find(l => l instanceof FolderLayer && l.folder.album === album);
+    const minimized = this.minimizedFolders.get(album);
+    if (existing) this.raise(existing);
+    else if (minimized) {
+      this.minimizedFolders.delete(album);
+      this.sizeFolder(minimized);
+      this.raise(minimized);
+    } else {
+      const layer = new FolderLayer(new FolderWindow(album, this.albums));
+      this.sizeFolder(layer);
+      const gap = Math.round(8 * devicePixelRatio);
+      const offset = this.windows.filter(l => l instanceof FolderLayer).length % 5 * 20 * layer.k;
+      layer.x = this.devW - layer.w - gap - offset;
+      layer.y = ICON_H * this.k + gap * 2 + offset;
+      this.clamp(layer);
+      this.raise(layer);
+    }
+    this.redraw();
+  }
+
+  private sizeFolder(layer: FolderLayer) {
+    const w = layer.folder;
+    const fit = Math.floor(Math.min(this.devW / w.normalWidth, this.devH / w.normalHeight));
+    layer.k = Math.max(1, Math.min(this.k, fit));
+    const width = Math.floor(this.devW / layer.k), height = Math.floor(this.devH / layer.k);
+    if (w.maximized) {
+      layer.x = layer.y = 0;
+      w.resize(width, height);
+    } else {
+      w.resize(Math.min(w.normalWidth, width), Math.min(w.normalHeight, height));
+    }
+    layer.bitmap = w.canvas;
+    this.clamp(layer);
+  }
+
+  private folderAction(layer: FolderLayer, a: FolderAction) {
+    const w = layer.folder;
+    if (a === null) return;
+    if (a === 'drag') this.startDrag(layer);
+    else if (a === 'close') {
+      this.cancelPointer();
+      this.minimizedFolders.set(w.album, layer);
+      this.removeWindow(layer);
+    } else if (a === 'maximize') {
+      if (w.maximized) { layer.x = layer.normalX; layer.y = layer.normalY; }
+      else { layer.normalX = layer.x; layer.normalY = layer.y; }
+      w.maximized = !w.maximized;
+      this.sizeFolder(layer);
+    } else if (w.album) this.openSample(w.album.songs[a.open]);
+    else this.openFolder(this.albums[a.open]);
+  }
+
+  /** Opens a song from the sample folder and plays it, with the settings it's meant to be heard with
+   *  (the player comes to the front, showing them). */
+  async openSample(s: Sample) {
+    const m = this.model;
+    if (this.minimized) this.restore();
+    this.raise(this.win);
+    const seq = ++this.openSeq;
+    m.supersedeOpen(); // a dropped file still being read mustn't win
+    this.redraw();
+    let bytes: Uint8Array;
+    try {
+      const res = await fetch(s.url);
+      if (!res.ok) throw new Error(`the server answered ${res.status}`);
+      bytes = new Uint8Array(await res.arrayBuffer());
+    } catch (e) {
+      if (seq !== this.openSeq) return;
+      const why = e instanceof TypeError ? 'the connection failed' : e instanceof Error ? e.message : String(e);
+      m.flash(`Can't open ${s.name}: ${why}`, 8);
+      this.redraw();
+      return;
+    }
+    if (seq !== this.openSeq) return;
+    const p = s.preset.profile;
+    if (p !== undefined) this.beforeProfile(p);
+    await m.open(s.name, bytes, s.preset);
+    if (seq === this.openSeq && p !== undefined) this.afterProfile(p);
+    this.redraw();
   }
 
   // Dialogs
@@ -316,6 +475,14 @@ export class App implements Host {
     if (this.dialog) { this.fitDialog(this.dialog.layer); this.clamp(this.dialog.layer); }
     this.icon.x = Math.round(8 * devicePixelRatio);
     this.icon.y = this.devH - this.icon.h - Math.round(8 * devicePixelRatio);
+    const gap = Math.round(8 * devicePixelRatio);
+    const cols = Math.max(1, Math.floor(this.devW / (ICON_W * k + gap)));
+    this.icons.forEach(({ layer }, i) => {
+      layer.k = k;
+      layer.x = this.devW - gap - layer.w - (i % cols) * (layer.w + gap);
+      layer.y = gap + Math.floor(i / cols) * (ICON_H + 6) * k;
+    });
+    for (const l of this.windows) if (l instanceof FolderLayer) this.sizeFolder(l);
     this.redraw();
   }
 
@@ -335,7 +502,9 @@ export class App implements Host {
     if (this.signature() !== this.lastSignature) this.redraw();
   }
 
-  private signature() { return `${this.view.signature()}|${this.dialog?.d.signature?.() ?? ''}`; }
+  private signature() {
+    return `${this.view.signature()}|${this.dialog?.d.signature?.() ?? ''}`;
+  }
 
   redraw() {
     this.lastSignature = this.signature();
@@ -344,14 +513,24 @@ export class App implements Host {
     c.fillStyle = TEAL;
     c.fillRect(0, 0, this.devW, this.devH);
     const layers: Layer[] = [];
+    for (const icon of this.icons) {
+      drawFolderIcon(icon.layer.bitmap, icon.album.title, icon === this.selectedIcon);
+      layers.push(icon.layer);
+    }
     if (this.minimized) { this.drawIcon(); layers.push(this.icon); }
-    else { this.view.render(); layers.push(this.win); }
+    for (const l of this.windows) {
+      if (l instanceof FolderLayer) l.folder.render(!this.dialog && this.top === l);
+      else this.view.render();
+      layers.push(l);
+    }
+    if (this.grab?.kind === 'song') layers.push(this.grab.ghost);
     if (this.dialog) { this.dialog.d.render(true); layers.push(this.dialog.layer); }
     for (const l of layers) {
       l.update();
       c.drawImage(l.src, l.x, l.y, l.w, l.h);
     }
-    const line = this.dialog?.d.text ?? this.notice ?? this.view.statusLine;
+    const folderLine = this.top instanceof FolderLayer ? this.top.folder.text : null;
+    const line = this.dialog?.d.text ?? folderLine ?? this.notice ?? this.view.statusLine;
     if (this.status.textContent !== line) this.status.textContent = line;
   }
 
@@ -380,14 +559,22 @@ export class App implements Host {
   private cancelPointer() {
     if (this.grab?.kind === 'window') this.view.pointerCancel();
     if (this.grab?.kind === 'dialog') this.dialog?.d.pointerCancel();
+    if (this.grab?.kind === 'folder') this.grab.layer.folder.pointerCancel();
+    if (this.grab?.kind === 'song') this.view.dropHover = false;
     this.grab = null;
   }
 
+  private canDrop(x: number, y: number) {
+    const target = this.windowAt(x, y);
+    return target === this.win || (!target && this.icon.contains(x, y));
+  }
+
   /** A second press in the same place soon after is a double-click. */
-  private clicks(target: string, x: number, y: number): number {
+  private clicks(target: string, x: number, y: number, tolerance = 4): number {
     const now = performance.now(), last = this.lastDown;
-    const double = target === last.target && now - last.t < 500 && Math.abs(x - last.x) < 4 && Math.abs(y - last.y) < 4;
-    this.lastDown = { t: double ? 0 : now, x, y, target };
+    const double = target === last.target && now - last.t < 500
+      && Math.abs(x - last.x) < tolerance && Math.abs(y - last.y) < tolerance;
+    this.lastDown = { t: now, x, y, target: double ? '' : target };
     return double ? 2 : 1;
   }
 
@@ -399,6 +586,9 @@ export class App implements Host {
       s.focus();
       const [dx, dy] = this.device(e);
       const id = e.pointerId;
+      const target = this.windowAt(dx, dy);
+      const icon = this.icons.find(i => i.layer.contains(dx, dy));
+      if (!this.dialog && target !== this.top && this.top instanceof FolderLayer) this.top.folder.menu = false;
       if (this.dialog) {
         const { d, layer } = this.dialog;
         if (!layer.contains(dx, dy)) return; // modal
@@ -406,22 +596,45 @@ export class App implements Host {
         const [x, y] = layer.local(dx, dy);
         this.grab = { kind: 'dialog', id };
         if (d.pointerDown(x, y) === 'drag') this.startDrag(layer);
-      } else if (this.win.contains(dx, dy)) {
+      } else if (target instanceof FolderLayer) {
+        const w = target.folder;
         s.setPointerCapture(id);
+        this.view.closeMenu();
+        this.selectedIcon = undefined;
+        this.raise(target);
+        const [x, y] = target.local(dx, dy);
+        const i = w.menu ? null : w.itemAt(x, y);
+        const touch = e.pointerType !== 'mouse';
+        const key = `${e.pointerType}:${w.album ? this.albums.indexOf(w.album) : -1}:${i}`;
+        // Allow a fingertip to land a little differently on the same file.
+        const clicks = this.clicks(key, x, y, touch && i !== null ? 24 * devicePixelRatio / target.k : 4);
+        const action = w.pointerDown(x, y, clicks, touch);
+        this.grab = { kind: 'folder', id, layer: target, x: dx, y: dy,
+          song: i !== null && !action ? w.album?.songs[i] : undefined };
+        this.folderAction(target, action);
+      } else if (target === this.win) {
+        s.setPointerCapture(id);
+        this.selectedIcon = undefined;
+        this.raise(this.win);
         const [x, y] = this.win.local(dx, dy);
         this.grab = { kind: 'window', id };
         this.view.pointerDown(x, y, this.clicks(`window:${this.view.hitAt(x, y)}`, x, y));
-      } else if (this.icon.contains(dx, dy)) {
+      } else if (this.icon.contains(dx, dy) || icon) {
         s.setPointerCapture(id);
+        this.view.closeMenu();
         const touch = e.pointerType !== 'mouse';
-        this.grab = { kind: 'icon', id, touch };
-        // A double-click restores, as in Windows; on a touch screen, a tap does (on release).
-        const [x, y] = this.icon.local(dx, dy);
-        if (!touch && this.clicks('icon', x, y) >= 2) this.restore();
-        else this.iconSelected = true;
+        const chosen = this.icon.contains(dx, dy) ? undefined : icon;
+        this.grab = { kind: 'icon', id, touch, icon: chosen };
+        const [x, y] = (chosen?.layer ?? this.icon).local(dx, dy);
+        this.iconSelected = !chosen;
+        this.selectedIcon = chosen;
+        if (!touch && this.clicks(chosen ? 'album:' + this.icons.indexOf(chosen) : 'icon', x, y) >= 2) {
+          if (chosen) this.openFolder(chosen.album); else this.restore();
+        }
       } else {
-        this.view.closeMenu(); // a click on the desktop closes a menu and deselects the icon
+        this.view.closeMenu();
         this.iconSelected = false;
+        this.selectedIcon = undefined;
         this.lastDown.target = 'desktop';
       }
       const pending = this.grab as Grab | null; // startDrag may have set it meanwhile
@@ -431,9 +644,26 @@ export class App implements Host {
       this.redraw();
     });
     s.addEventListener('pointermove', e => {
-      const [dx, dy] = this.device(e), g = this.grab;
+      const [dx, dy] = this.device(e);
+      let g = this.grab;
       if (g && g.id !== e.pointerId) return;
+      const threshold = (e.pointerType === 'mouse' ? 5 : 10) * devicePixelRatio;
+      if (g?.kind === 'folder' && g.song && Math.hypot(dx - g.x, dy - g.y) >= threshold) {
+        g.layer.folder.pointerCancel();
+        const ghost = new Layer(dragIcon());
+        ghost.k = g.layer.k;
+        this.lastDown.target = '';
+        this.grab = g = { kind: 'song', id: g.id, song: g.song, ghost };
+      }
+      if (g?.kind === 'song') {
+        g.ghost.x = Math.round(dx - g.ghost.w / 2);
+        g.ghost.y = Math.round(dy - g.ghost.h / 2);
+        this.view.dropHover = this.canDrop(dx, dy);
+        this.redraw();
+        return;
+      }
       if (g?.kind === 'drag') {
+        if (Math.abs(dx - g.dx - g.layer.x) + Math.abs(dy - g.dy - g.layer.y) > 3) this.lastDown.target = '';
         g.layer.x = dx - g.dx;
         g.layer.y = dy - g.dy;
         this.clamp(g.layer);
@@ -442,6 +672,8 @@ export class App implements Host {
       }
       if (g?.kind === 'dialog' && this.dialog) {
         this.dialog.d.pointerMove(...this.dialog.layer.local(dx, dy));
+      } else if (g?.kind === 'folder') {
+        g.layer.folder.pointerMove(...g.layer.local(dx, dy));
       } else if (g?.kind === 'window' || (!g && !this.dialog && !this.win.hidden)) {
         this.view.pointerMove(...this.win.local(dx, dy), g !== null); // hover follows menus
       } else {
@@ -456,7 +688,13 @@ export class App implements Host {
       const [dx, dy] = this.device(e);
       if (g.kind === 'window') this.view.pointerUp(...this.win.local(dx, dy));
       else if (g.kind === 'dialog') this.dialog?.d.pointerUp(...this.dialog.layer.local(dx, dy));
-      else if (g.kind === 'icon' && g.touch && this.icon.contains(dx, dy)) this.restore();
+      else if (g.kind === 'folder') this.folderAction(g.layer, g.layer.folder.pointerUp(...g.layer.local(dx, dy)));
+      else if (g.kind === 'song') {
+        this.view.dropHover = false;
+        if (this.canDrop(dx, dy)) this.openSample(g.song);
+      } else if (g.kind === 'icon' && g.touch && (g.icon?.layer ?? this.icon).contains(dx, dy)) {
+        if (g.icon) this.openFolder(g.icon.album); else this.restore();
+      }
       this.redraw();
     };
     s.addEventListener('pointerup', release);
@@ -466,6 +704,13 @@ export class App implements Host {
     s.addEventListener('lostpointercapture', e => {
       if (this.grab?.id === e.pointerId) { this.cancelPointer(); this.redraw(); }
     });
+    s.addEventListener('wheel', e => {
+      const l = this.windowAt(...this.device(e));
+      if (this.dialog || !(l instanceof FolderLayer)) return;
+      e.preventDefault();
+      l.folder.scroll(Math.sign(e.deltaY));
+      this.redraw();
+    }, { passive: false });
     s.addEventListener('contextmenu', e => e.preventDefault());
   }
 
@@ -483,11 +728,22 @@ export class App implements Host {
         if (!k) return;
         if (this.dialog) {
           used = this.dialog.d.keyDown(k.key === 'tab' && e.shiftKey ? 'shift+tab' : k.key);
-        } else if (this.minimized) {
+        } else if (this.grab?.kind === 'song') {
+          if (k.key === 'escape') this.cancelPointer();
+          used = true;
+        } else if (this.top instanceof FolderLayer && !k.alt) {
+          const action = this.top.folder.keyDown(k.key);
+          if (action !== false) {
+            used = true;
+            this.folderAction(this.top, action);
+          }
+        }
+        if (!used && this.minimized) {
           used = k.key === 'enter' || k.key === ' ';
           if (used) this.restore();
-        } else {
-          used = this.view.keyDown(k);
+        } else if (!used) {
+          used = this.view.keyDown(k); // keys the folder doesn't use still work the player
+          if (this.view.menuIsOpen) this.raise(this.win);
         }
       }
       if (used) { e.preventDefault(); this.redraw(); }
@@ -554,6 +810,7 @@ export class App implements Host {
     const midi = files.find(f => MIDI_EXTENSIONS.includes(extension(f.name)));
     const font = files.find(f => SOUND_FONT_EXTENSIONS.includes(extension(f.name)));
     if (this.minimized) this.restore();
+    if (midi) this.raise(this.win);
     if (!midi && !font) {
       if (files.length) m.flash(`${files[0].name} isn't a MIDI file (.MID, .MIDI, .RMI or .KAR)`, 8);
       this.redraw();

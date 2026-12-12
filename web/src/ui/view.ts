@@ -33,6 +33,7 @@ export interface Host {
   minimize(): void;
   beginDrag(): void; // the title bar was pressed: the page moves the window until release
   openFile(): void;
+  readonly webFileItems: MenuEntry[];
   exportWAV(): void;
   locateSoundFont(): void;
   showAbout(): void;
@@ -86,7 +87,7 @@ export class PixelView {
     const m = this.model, pos = m.position, dur = m.duration;
     const thumbPx = dur > 0 ? Math.trunc((this.trackX1 - this.trackX0 + 1 - this.thumbW) * Math.min(1, pos / dur)) : 0;
     return [m.state, Math.trunc(pos), Math.trunc(dur), thumbPx, m.profile, m.mapper, m.cheapSpeakers, m.fileName ?? '',
-      m.statusText ?? '', this.host.notice ?? '', this.host.active, this.host.scale].join('|');
+      m.midi?.metadata.title, m.statusText ?? '', this.host.notice ?? '', this.host.active, this.host.scale].join('|');
   }
 
   // Drawing
@@ -117,7 +118,7 @@ export class PixelView {
     c.vline(23, y, y + h - 1, Pal.black);
     const capX = 24, capW = LAYOUT_W - 6 - 37 - capX; // keeps the maximize button inside the 1px border
     let title = 'RetroMIDI';
-    if (this.model.fileName) title += ' - ' + this.model.fileName;
+    if (this.model.fileName) title += ' - ' + (this.model.midi?.metadata.title ?? this.model.fileName);
     caption(c, new IRect(capX, y, capW, h), title, this.host.active);
     this.add('title', new IRect(capX, y, capW, h));
     c.vline(capX + capW, y, y + h - 1, Pal.black);
@@ -296,6 +297,7 @@ export class PixelView {
       case 0:
         return [
           { title: '&Open...', action: () => host.openFile() },
+          ...host.webFileItems,
           { title: '&Export WAV...', enabled: m.midi !== null, action: () => host.exportWAV() },
           SEPARATOR,
           { title: '&Locate GM.SF2...', action: () => host.locateSoundFont() },

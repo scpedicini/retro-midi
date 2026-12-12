@@ -43,8 +43,28 @@ export function wrap(c: PixelCanvas, s: string, width: number): string[] {
 export function fit(c: PixelCanvas, s: string, maxWidth: number, bold = false): string {
   if (c.textWidth(s, bold) <= maxWidth) return s;
   const chars = graphemes(s);
-  while (chars.length && c.textWidth(chars.join('') + '...', bold) > maxWidth) chars.pop();
-  return chars.join('') + '...';
+  let width = c.textWidth('...', bold), n = 0;
+  for (const ch of chars) {
+    width += c.charWidth(ch) + (bold ? 2 : 1);
+    if (width > maxWidth) break;
+    n++;
+  }
+  return chars.slice(0, n).join('') + '...';
+}
+
+/** A two-line label. Break long filenames between letters when there's no space. */
+export function twoLines(c: PixelCanvas, text: string, width: number): string[] {
+  if (c.textWidth(text) <= width) return [text];
+  const chars = graphemes(text);
+  let used = -1, end = 0, space = 0;
+  for (const ch of chars) {
+    if (ch === ' ') space = end;
+    used += c.charWidth(ch) + 1;
+    if (used > width) break;
+    end++;
+  }
+  const at = space || end;
+  return [chars.slice(0, at).join(''), fit(c, chars.slice(at).join('').trimStart(), width)];
 }
 
 // 3D pieces
@@ -85,7 +105,7 @@ export function button(c: PixelCanvas, r: IRect, label: string, pressed: boolean
 }
 
 /** Minimize / maximize arrow button from the title bar. */
-export function titleButton(c: PixelCanvas, r: IRect, up: boolean, pressed: boolean) {
+export function titleButton(c: PixelCanvas, r: IRect, up: boolean, pressed: boolean, restore = false) {
   c.fillRect(r, Pal.gray);
   if (pressed) {
     c.hline(r.x, r.x + r.w - 1, r.y, Pal.dark);
@@ -100,7 +120,12 @@ export function titleButton(c: PixelCanvas, r: IRect, up: boolean, pressed: bool
   }
   const o = pressed ? 1 : 0;
   const cx = r.x + Math.trunc(r.w / 2) - 1 + o, cy = r.y + Math.trunc(r.h / 2) - 2 + o;
-  for (let i = 0; i < 4; i++) c.hline(cx - i, cx + i, up ? cy + i : cy + 3 - i, Pal.black);
+  for (let i = 0; i < 4; i++) {
+    if (restore) {
+      c.hline(cx - i, cx + i, cy - 3 + i, Pal.black);
+      c.hline(cx - i, cx + i, cy + 6 - i, Pal.black);
+    } else c.hline(cx - i, cx + i, up ? cy + i : cy + 3 - i, Pal.black);
+  }
 }
 
 /** The control-menu box at the left of a title bar (the "spacebar" icon). */
@@ -111,11 +136,14 @@ export function controlBox(c: PixelCanvas, x: number, y: number, open: boolean) 
   c.frame(new IRect(x + 2, y + 6, 12, 3), Pal.black);
 }
 
-/** A caption bar: navy with white bold text when active, white with black text when not. */
+/** A caption bar: navy with white bold text when active, white with black text when not. A title
+ *  too long for the bar ends in "..." instead of running past it (over the buttons and the window's
+ *  border). Capitals sit 5px from the top and 5px from the bottom. */
 export function caption(c: PixelCanvas, r: IRect, title: string, active: boolean) {
   c.fillRect(r, active ? Pal.navy : Pal.white);
-  const tw = c.textWidth(title, true);
-  c.text(title, r.x + Math.max(2, Math.trunc((r.w - tw) / 2)), r.y + 3, active ? Pal.white : Pal.black, true);
+  const t = fit(c, title, r.w - 4, true);
+  const tw = c.textWidth(t, true);
+  c.text(t, r.x + Math.max(2, Math.trunc((r.w - tw) / 2)), r.y + 4, active ? Pal.white : Pal.black, true);
 }
 
 const CHECK_ROWS = [

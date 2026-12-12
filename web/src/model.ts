@@ -7,6 +7,7 @@ import { MapperMode, MIDIFile } from './core/midi';
 import { maxGain, Profile, PROFILES, shortName } from './core/profile';
 import { levelStore, settings } from './store/settings';
 import { FontDownload, saveSoundFont, SOUND_FONT_SOURCES, type SoundFont, sha256Hex } from './store/soundfont';
+import type { Preset } from './samples';
 
 export type State = 'empty' | 'stopped' | 'playing' | 'paused';
 
@@ -91,7 +92,9 @@ export class PlayerModel {
   /** A newer file is on its way: drop any open still in progress. */
   supersedeOpen() { this.openSeq++; }
 
-  async open(name: string, bytes: Uint8Array) {
+  /** Opens a song and plays it. `preset`: settings it's meant to be heard with (a sample's), taken
+   *  on as it replaces the current song, so that one isn't reloaded with them first. */
+  async open(name: string, bytes: Uint8Array, preset: Preset = {}) {
     const seq = ++this.openSeq;
     let m: MIDIFile;
     try {
@@ -102,6 +105,9 @@ export class PlayerModel {
     }
     const digest = await sha256Hex(bytes, 24);
     if (seq !== this.openSeq) return; // another file was opened meanwhile
+    if (preset.profile !== undefined) { this.profile = preset.profile; settings.set('profile', preset.profile); }
+    if (preset.mapper !== undefined) { this.mapper = preset.mapper; settings.set('mapper', preset.mapper); }
+    if (preset.speakers !== undefined) this.setCheapSpeakers(preset.speakers);
     this.midi = m;
     this.fileName = name.toUpperCase();
     this.baseName = name.replace(/\.[^.]*$/, '') || 'song';

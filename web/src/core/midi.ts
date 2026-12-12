@@ -40,6 +40,42 @@ export interface MIDIEvent {
   bytes: Uint8Array; // complete event including its status byte
 }
 
+export interface MIDIMetadata {
+  title?: string;
+  composer?: string;
+  author?: string;
+  artist?: string;
+  copyright?: string;
+}
+
+/** Only the first track's name identifies a whole format 0 or 1 song. A copyright notice
+ *  isn't a composer credit. For credits accept explicitly labelled text events. */
+function readMetadata(events: MIDIEvent[]): MIDIMetadata {
+  const info: MIDIMetadata = {};
+  const utf8 = new TextDecoder('utf-8', { fatal: true });
+  for (const { tick, bytes } of events) {
+    if (tick > 0) break;
+    const type = bytes[1];
+    if (bytes[0] !== 0xff || type < 1 || type > 3) continue;
+    let start = 2;
+    while (bytes[start++] & 0x80) { /* variable-length size, already parsed */ }
+    const data = bytes.subarray(start);
+    if (!data.length || data.length > 1024) continue;
+    let text: string;
+    try { text = utf8.decode(data); }
+    catch { text = new TextDecoder('windows-1252').decode(data); }
+    text = text.replace(/[\x00-\x1f\x7f\s]+/g, ' ').trim();
+    if (!text) continue;
+    if (type === 3) info.title ??= text;
+    if (type === 2) info.copyright ??= text;
+    if (type === 1) {
+      const credit = /^(composer|author|artist)\s*:\s*(.+)$/i.exec(text);
+      if (credit) info[credit[1].toLowerCase() as 'composer' | 'author' | 'artist'] ??= credit[2];
+    }
+  }
+  return info;
+}
+
 const ascii = (d: Uint8Array, p: number, s: string) =>
   p + s.length <= d.length && [...s].every((c, i) => d[p + i] === c.charCodeAt(0));
 
@@ -51,6 +87,12 @@ export class MIDIFile {
   readonly smf: Uint8Array;
   readonly noteCounts: number[];
   readonly lastTick: number;
+  private info?: MIDIMetadata;
+
+  /** Decode only on demand. The renderers also parse the file, including in the audio worklet. */
+  get metadata(): MIDIMetadata {
+    return this.info ??= this.format <= 1 ? readMetadata(this.tracks[0]) : {};
+  }
   private readonly tempos: { tick: number; usPerQuarter: number }[];
 
   constructor(raw: Uint8Array) {

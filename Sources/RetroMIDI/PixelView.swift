@@ -334,11 +334,7 @@ final class PixelView: NSView, NSMenuItemValidation {
     }
 
     private func fit(_ s: String, maxWidth: Int, bold: Bool = false) -> String {
-        func width(_ t: String) -> Int { canvas.textWidth(t, bold: bold) }
-        if width(s) <= maxWidth { return s }
-        var t = s
-        while !t.isEmpty && width(t + "...") > maxWidth { t.removeLast() }
-        return t + "..."
+        canvas.fitted(s, maxWidth: maxWidth, bold: bold)
     }
 
     private func clock(_ s: Double) -> String {

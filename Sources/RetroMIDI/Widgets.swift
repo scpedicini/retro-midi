@@ -110,10 +110,21 @@ extension PixelCanvas {
     }
 
     /// A caption bar: navy with white bold text when active, white with black text when not.
+    /// A title too long for the bar ends in "..." instead of running past it (over the buttons and
+    /// the window's border). Capitals sit 5px from the top and 5px from the bottom.
     func caption(_ r: IRect, _ title: String, active: Bool) {
         fill(r, active ? Pal.navy : Pal.white)
-        let tw = textWidth(title, bold: true)
-        text(title, r.x + max(2, (r.w - tw) / 2), r.y + 3, active ? Pal.white : Pal.black, bold: true)
+        let t = fitted(title, maxWidth: r.w - 4, bold: true)
+        let tw = textWidth(t, bold: true)
+        text(t, r.x + max(2, (r.w - tw) / 2), r.y + 4, active ? Pal.white : Pal.black, bold: true)
+    }
+
+    /// Shortens text with "..." to fit `maxWidth`.
+    func fitted(_ s: String, maxWidth: Int, bold: Bool = false) -> String {
+        if textWidth(s, bold: bold) <= maxWidth { return s }
+        var t = s
+        while !t.isEmpty && textWidth(t + "...", bold: bold) > maxWidth { t.removeLast() }
+        return t + "..."
     }
 
     static let checkRows = [

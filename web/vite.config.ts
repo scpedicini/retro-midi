@@ -92,6 +92,17 @@ export default defineConfig({
   define: { __APP_VERSION__: JSON.stringify(versionLine()), 
     __SOUND_FONT_SOURCES__: JSON.stringify(soundFontSources(soundFontHash())), __SOUND_FONT_SHA256__: JSON.stringify(soundFontHash()) },
   worker: { format: 'es' },
+  build: {
+    rolldownOptions: {
+      output: {
+        // Keep spaces and uppercase extensions in the displayed names, out of deploy asset paths.
+        assetFileNames({ names }) {
+          const ext = names[0]?.match(/\.(mid|midi|rmi|kar|smf)$/i)?.[1];
+          return ext ? `assets/sample-[hash].${ext.toLowerCase()}` : 'assets/[name]-[hash][extname]';
+        },
+      },
+    },
+  },
   server: {
     fs: { allow: ['..'] }, // assets/glyphs.txt is shared with the Mac app
     ...(process.env.SSL ? { host: '127.0.0.1', port: VITE_PORT, strictPort: true, hmr: { clientPort: DEV_PORT } } : {}),

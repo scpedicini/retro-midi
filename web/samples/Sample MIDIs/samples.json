@@ -1,0 +1,6 @@
+{
+  "songs": {
+    "DUAL.MID": { "hardware": "95", "speakers": true },
+    "SCALE.MID": { "hardware": "3.1", "speakers": false, "mapper": "all" }
+  }
+}
