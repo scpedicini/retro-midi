@@ -1,34 +1,33 @@
 // The engine calls the web player needs, with the same settings as Sources/RetroMIDI/Engines.swift.
 #include <emscripten/emscripten.h>
 #include <stdlib.h>
-#include "adlmidi.h"
+#include "../../Sources/CEngines/fm.h"
 #include "fluidsynth.h"
 
 // ---- libADLMIDI (Windows 3.1 and 95) ----
 
-// profile 0 = Windows 3.1, 1 = Windows 95. Returns NULL on failure (see rm_adl_error).
+// profile 0 = Windows 3.1, 1 = Windows 95.
 EMSCRIPTEN_KEEPALIVE struct ADL_MIDIPlayer *rm_adl_new(int sample_rate, int profile) {
-    struct ADL_MIDIPlayer *d = adl_init(sample_rate);
-    if (!d) return NULL;
-    static const int emu31[] = {ADLMIDI_EMU_MAME_OPL2, ADLMIDI_EMU_YMFM_OPL2, ADLMIDI_EMU_NUKED};
-    static const int emu95[] = {ADLMIDI_EMU_NUKED, ADLMIDI_EMU_YMFM_OPL3, ADLMIDI_EMU_DOSBOX};
-    const int *emus = profile == 0 ? emu31 : emu95;
-    for (int i = 0; i < 3; i++) if (adl_switchEmulator(d, emus[i]) == 0) break;
-    adl_setNumChips(d, 1);
-    if (adl_setBank(d, profile == 0 ? 77 : 58) != 0) { adl_close(d); return NULL; }
-    adl_setNumFourOpsChn(d, 0);
-    adl_setVolumeRangeModel(d, profile == 0 ? ADLMIDI_VolumeModel_MS_ADLIB : ADLMIDI_VolumeModel_9X);
-    adl_setSoftPanEnabled(d, 0);
-    adl_setLoopEnabled(d, 0);
-    return d;
+    return rm_fm_new(sample_rate, profile == 0);
+}
+
+EMSCRIPTEN_KEEPALIVE RMCardFilter *rm_card_new(int sample_rate) {
+    RMCardFilter *filter = malloc(sizeof *filter);
+    if (filter) *filter = rm_card_filter(sample_rate);
+    return filter;
+}
+
+EMSCRIPTEN_KEEPALIVE void rm_card_reset(RMCardFilter *filter) {
+    filter->left = filter->right = 0;
 }
 
 EMSCRIPTEN_KEEPALIVE const char *rm_adl_emulator(struct ADL_MIDIPlayer *d) { return adl_chipEmulatorName(d); }
 
 // Renders up to `frames` frames into separate float buffers. Returns frames produced.
-EMSCRIPTEN_KEEPALIVE int rm_adl_render(struct ADL_MIDIPlayer *d, int frames, float *left, float *right) {
+EMSCRIPTEN_KEEPALIVE int rm_adl_render(struct ADL_MIDIPlayer *d, int frames, float *left, float *right, RMCardFilter *filter) {
     struct ADLMIDI_AudioFormat f = {ADLMIDI_SampleType_F32, 4, 4};
     int samples = adl_playFormat(d, frames * 2, (ADL_UInt8 *)left, (ADL_UInt8 *)right, &f);
+    if (filter && samples > 0) rm_card_process(filter, left, right, samples / 2);
     return samples > 0 ? samples / 2 : 0;
 }
 

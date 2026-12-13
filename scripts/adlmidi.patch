@@ -5,3 +5,92 @@
 +	// Clock the rhythm noise register at the chip sample rate (see advance_noise).
 +	OPL->noise_f = uint32_t((1 << FREQ_SH) * OPL_FREQBASE);
 +	OPL->eg_timer_add  = uint32_t((1<<EG_SH)  * OPL_FREQBASE);
+--- a/src/adlmidi_opl3.cpp
++++ b/src/adlmidi_opl3.cpp
+@@ -482,2 +482,53 @@
+             }
++
++            // Absolute semitone offsets measured in MSADLIB.DRV (zero-based
++            // programs). Keep the original MIDI keys for note-offs and bends.
++            if(bank == 77 && bankMidiIndex == 0)
++            {
++                static const int tuning[][2] = {
++                    {9,-24}, {38,12}, {47,12}, {53,0}, {55,12}, {78,-12}, {79,-12},
++                    {85,-12}, {86,-19}, {96,-31}, {97,-12}, {99,12}, {101,12},
++                    {102,12}, {115,0}, {116,12}, {117,12}, {118,12}, {124,-24}, {125,-36}
++                };
++                for(size_t i = 0; i < sizeof(tuning) / sizeof(tuning[0]); ++i)
++                {
++                    OplInstMeta &patch = bankTarget.ins[tuning[i][0]];
++                    patch.op[0].noteOffset = patch.op[1].noteOffset = tuning[i][1];
++                }
++            }
++
++            // Windows 3.10 MSADLIB.DRV (bank 77). Its key map reuses
++            // timbres, keeping each key's own drumTone. The converted WOPL
++            // instead has a different instrument at each of these indices.
++            if(bank == 77 && bankMidiIndex == PercussionTag)
++            {
++                OplInstMeta *kit = bankTarget.ins;
++                kit[56].op[0] = kit[67].op[0];
++                kit[56].flags = OplInstMeta::Flag_RM_Cymbal;
++                const int toms[] = {41, 43, 45, 47, 48, 65, 66};
++                for(size_t i = 0; i < sizeof(toms) / sizeof(toms[0]); ++i)
++                {
++                    int key = toms[i];
++                    kit[key].op[0] = kit[50].op[0];
++                    kit[key].flags = OplInstMeta::Flag_RM_TomTom;
++                }
++                kit[69].flags = kit[70].flags = OplInstMeta::Flag_RM_Snare;
++
++                // Measured acoustic snare operator (20/60/80/E0 and 40).
++                kit[38].op[0].modulator_E862 = 0x02F5F710;
++                kit[38].op[0].modulator_40 = 0x07;
++
++                // The bank stores single-operator drums in the modulator slot.
++                // The chip plays snares and cymbals on the carrier instead.
++                for(int key = 35; key <= 81; ++key)
++                {
++                    int voice = kit[key].flags & OplInstMeta::Mask_RhythmMode;
++                    if(voice == OplInstMeta::Flag_RM_Snare || voice == OplInstMeta::Flag_RM_Cymbal)
++                    {
++                        OplTimbre &op = kit[key].op[0];
++                        op.carrier_E862 = op.modulator_E862;
++                        op.carrier_40 = op.modulator_40;
++                    }
++                }
++            }
+         }
+@@ -598,2 +649,16 @@
+         }
++    }
++
++    // MS-AdLib: hats and cymbals depend on BOTH rhythm frequencies.
++    // Only toms retune the pair, with channel 7 a fifth above channel 8.
++    if(m_embeddedBank == 77 && m_rhythmMode && cc1 >= OPL3_CHANNELS_RHYTHM_BASE)
++    {
++        if(m_channelCategory[c1] == ChanCat_Rhythm_Tom)
++        {
++            uint16_t fifth = m_getFreq(tone + 7, &mul_offset);
++            writeRegI(chip, 0xA7, fifth & 0xFF);
++            writeRegI(chip, 0xB7, fifth >> 8);
++        }
++        else if(m_channelCategory[c1] != ChanCat_Rhythm_Bass)
++            chn = 0xFFF;
+     }
+@@ -1226,2 +1291,15 @@
+     silenceAll();
++
++    // Seed the shared rhythm channels after silenceAll's key-off writes,
++    // including on reset. These are the MSADLIB.DRV startup register values.
++    if(m_embeddedBank == 77 && m_rhythmMode)
++    {
++        for(size_t i = 0; i < m_numChips; ++i)
++        {
++            writeRegI(i, 0xA8, 0x57);
++            writeRegI(i, 0xB8, 0x09);
++            writeRegI(i, 0xA7, 0x03);
++            writeRegI(i, 0xB7, 0x0A);
++        }
++    }
+ }

@@ -9,7 +9,7 @@ https://github.com/user-attachments/assets/7309c859-03c8-4f51-814b-b68b4e790441
 
 | Hardware switch | What makes the sound |
 |---|---|
-| Windows 3.1 (Sound Blaster) | Yamaha OPL2 FM emulation with the instrument patches and volume curve from Windows 3.1's `MSADLIB.DRV`, in mono |
+| Windows 3.1 (Sound Blaster) | Mono Yamaha OPL2 emulation with the patches and volume curve from Windows 3.1's `MSADLIB.DRV`, expanded to 24 melodic voices with one shared drum kit |
 | Windows 95 (Sound Blaster 16) | Yamaha OPL3 FM emulation with the Win9x FM driver's patches and volume curve |
 | Windows 98/XP (GS Wavetable) | Microsoft's GS Wavetable samples (`gm.dls`, made by Roland in 1996), played by FluidSynth |
 

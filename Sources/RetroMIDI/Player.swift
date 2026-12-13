@@ -204,6 +204,7 @@ final class PlayerModel {
     private func storeID(_ key: LevelKey) -> String? {
         guard remembersLevels, let digest = fileDigest else { return nil }
         let id = "\(digest)|\(key.profile.rawValue)|\(key.mapper.rawValue)"
+        if key.profile == .win31 { return id + "|opl2-v3" }
         guard key.profile == .win98 else { return id }
         return SoundFontLocator.identity.map { id + "|" + $0 }
     }

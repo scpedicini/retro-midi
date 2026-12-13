@@ -76,16 +76,8 @@ enum Profile: Int, CaseIterable {
 
     private func buildEngine(midi: MIDIFile, smf: Data, sampleRate: Double) throws -> SynthEngine {
         switch self {
-        case .win31:
-            return try ADLEngine(smf: smf, bank: 77,   // "WOPL (MS-AdLib, Windows 3.x)", from msadlib.drv
-                                 volumeModel: Int32(ADLMIDI_VolumeModel_MS_ADLIB.rawValue),
-                                 emulators: [ADLMIDI_EMU_MAME_OPL2, ADLMIDI_EMU_YMFM_OPL2, ADLMIDI_EMU_NUKED],
-                                 sampleRate: sampleRate)
-        case .win95:
-            return try ADLEngine(smf: smf, bank: 58,   // "WOPL (The Fat Man 2op set; Win9x)"
-                                 volumeModel: Int32(ADLMIDI_VolumeModel_9X.rawValue),
-                                 emulators: [ADLMIDI_EMU_NUKED, ADLMIDI_EMU_YMFM_OPL3, ADLMIDI_EMU_DOSBOX],
-                                 sampleRate: sampleRate)
+        case .win31, .win95:
+            return try ADLEngine(smf: smf, win31: self == .win31, sampleRate: sampleRate)
         case .win98:
             guard let sf = SoundFontLocator.path else {
                 throw EngineError.failed("Windows 98 mode needs GM.SF2: use File > Locate GM.SF2...")
@@ -163,22 +155,15 @@ final class ADLEngine: SynthEngine {
     private var lastSeekable: Double = 0
     private var pendingSeek: Double?   // applied on the audio thread at the start of the next block
 
-    init(smf: Data, bank: Int32, volumeModel: Int32, emulators: [ADL_Emulator], sampleRate: Double) throws {
-        guard let dev = adl_init(Int(sampleRate)) else { throw EngineError.failed("libADLMIDI failed to start") }
-        // `device` is assigned only once setup has succeeded: a throw after full initialization
-        // would run deinit and close the device a second time.
-        // Use the first emulator this build of libADLMIDI has.
-        _ = emulators.first { adl_switchEmulator(dev, Int32($0.rawValue)) == 0 }
-        adl_setNumChips(dev, 1)
-        if adl_setBank(dev, bank) != 0 {
-            let msg = String(cString: adl_errorInfo(dev))
-            adl_close(dev)
-            throw EngineError.failed("FM bank \(bank): \(msg)")
+    private let win31: Bool
+    private var filter: RMCardFilter
+
+    init(smf: Data, win31: Bool, sampleRate: Double) throws {
+        self.win31 = win31
+        filter = rm_card_filter(Int32(sampleRate))
+        guard let dev = rm_fm_new(Int32(sampleRate), win31 ? 1 : 0) else {
+            throw EngineError.failed(win31 ? "Could not start Windows 3.1 OPL2 playback" : "Could not start Windows 95 FM playback")
         }
-        adl_setNumFourOpsChn(dev, 0)
-        adl_setVolumeRangeModel(dev, volumeModel)
-        adl_setSoftPanEnabled(dev, 0)
-        adl_setLoopEnabled(dev, 0)
         let rc = smf.withUnsafeBytes { adl_openData(dev, $0.baseAddress, UInt($0.count)) }
         if rc != 0 {
             let msg = String(cString: adl_errorInfo(dev))
@@ -219,6 +204,8 @@ final class ADLEngine: SynthEngine {
             // Seeking replays events up to the target but keeps programs set later in the song,
             // so a seek back to the start would play its first notes with the wrong instruments.
             adl_reset(device)
+            filter.left = 0
+            filter.right = 0
             adl_positionSeek(device, target)
             pendingSeek = nil
         }
@@ -229,6 +216,7 @@ final class ADLEngine: SynthEngine {
             }
         }
         let produced = max(0, Int(samples) / 2)
+        if win31 { rm_card_process(&filter, left, right, Int32(produced)) }
         if produced < frames && adl_atEnd(device) != 0 { ended = produced == 0 }
         return produced
     }

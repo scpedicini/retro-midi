@@ -158,6 +158,7 @@ export class PlayerModel {
   private storeID(key: LevelKey): string | null {
     if (!this.remembersLevels || !this.fileDigest) return null;
     const id = `${this.fileDigest}|${key}`;
+    if (keyProfile(key) === Profile.Win31) return id + '|opl2-v3';
     if (keyProfile(key) !== Profile.Win98) return id;
     return this.soundFont ? `${id}|${this.soundFont.id}` : null;
   }

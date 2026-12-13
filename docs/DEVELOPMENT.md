@@ -21,11 +21,13 @@ The version comes from git: a `vX.Y.Z` tag on the current commit, or `0.0.0` oth
 
 ## How the sound is made
 
-- Windows 3.1: libADLMIDI bank 77 (from `MSADLIB.DRV`), the MS AdLib volume model, OPL2 emulation (MAME, falling back to YMFM, then Nuked).
+- Windows 3.1 uses libADLMIDI bank 77 (from `MSADLIB.DRV`), the MS AdLib volume model and MAME OPL2 emulation. YMFM OPL2 is the fallback.
 - Windows 95: libADLMIDI bank 58 (The Fat Man's Win9x set), the Win9x volume model, Nuked OPL3 emulation.
 - Windows 98: FluidSynth with `gm.sf2` and linear interpolation.
 
-Both builds apply `scripts/adlmidi.patch` to a copy of the pinned source in their build directory. It starts the MAME OPL2 rhythm noise clock. Without it, the Windows 3.1 snare produces a strong 260 Hz tone that doubles in frequency when a closed hi-hat joins it. The patch hash is part of each library's build cache key.
+The Mac and web builds share the FM setup in `Sources/CEngines/fm.h`. A single OPL2 in rhythm mode has six melodic voices. Windows 3.1 mode runs four emulated chips for 24 melodic voices, keeping all percussion on the first chip so closed hi-hats cut off open ones and toms retune the same rhythm section. The default MS AdLib allocation reuses released voices for the same instrument. Forcing OffDelay lets old bass notes build up during fast runs in Canyon. A 12 kHz low-pass filter models the card output even when the optional speaker effect is off.
+
+Both builds apply `scripts/adlmidi.patch` to a copy of the pinned source in their build directory. It starts the MAME OPL2 rhythm noise clock. Without it, the Windows 3.1 snare produces a strong 260 Hz tone that doubles in frequency when a closed hi-hat joins it. For bank 77, the patch also corrects 20 instrument pitch offsets, drum mappings, snare and cymbal operators, and the shared rhythm frequencies at startup and after tom hits. The patch hash is part of each library's build cache key.
 
 The Mac smoke test checks both hits in `tests/fixtures/snare.mid` for the unwanted tones. The web tests compare the same fixture with the Mac render. When updating libADLMIDI, check whether upstream has fixed the clock before carrying the patch forward.
 
