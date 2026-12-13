@@ -8,17 +8,23 @@
     "default-program.mid|95|speakers": "80caacc703b7bab754c16ce2591375a322fe4ff6a799713f7b1e6984958dea5b",
     "default-program.mid|98|": "59fff1e74da5284f71bebf3d054f5bc7a18155a16391e4513934d2678f11a9cb",
     "default-program.mid|98|speakers": "0a138a91d8b9693ef21a1df9706e52de36a740e7a727f673d242ce4e2a2d59b2",
-    "dual.mid|31|": "1d98d647f286e0501c2ab0c0360cdf3336716705c03d6c4c5bebfc3d0e3cc0a7",
-    "dual.mid|31|speakers": "0fe91b28272a4ce6b81f3afa24b4a2d099fcc13c7c1f5a1ab521b98e156db96c",
+    "dual.mid|31|": "31c6f7ed0d73dcf363c06a37c70dcdc954b55956adc1a32aa1277457081f0dcf",
+    "dual.mid|31|speakers": "9a79ac6564a506eb1ce8b01735e3fd8530156f9189c5deebbd5917136c58d417",
     "dual.mid|95|": "5581f299b38ca4a85bc3325ae7b8ac69f59efe4e59ca0bbae035a3f90db6f09a",
     "dual.mid|95|speakers": "48fe8d1a5567b3226d27b55163bc8568cd385dca6d512d485ef8490bc158c4ff",
     "dual.mid|98|": "5e29532e7503b88eb133f1367ab2efa4de413a19b09d37512182491630ab057a",
     "dual.mid|98|speakers": "44246e72951a8adc5176de68022da04cba0d12891b895ffc19d0a859297d82ca",
-    "scale.mid|31|": "b359f9b0ff161f0302ebdd1aee2ab90a9795d40e10163e098a3ba0dacf2436fa",
-    "scale.mid|31|speakers": "3b7af4a401cc6a11c7a3f74db0747782fede810603a01684ccad7918a6cca9ec",
+    "scale.mid|31|": "b92aeb90f1e529af05b9c93ebf554c8ed6b9c89778c9614a7c78a069f56d229f",
+    "scale.mid|31|speakers": "a991e4741ec1c13196ed7e777b9d09e6565f0602fcf0875d57da6433ba275ba5",
     "scale.mid|95|": "0870145fe048577152545b14952d6ae72573a239d00b62b436c6d6ab0d25957a",
     "scale.mid|95|speakers": "9576f45040d3c60dfec9cd0253ecd00a0435102eb36b0140f271434069707335",
     "scale.mid|98|": "2b0c654cfbc468c9449112a6eca55aa7d03a7195a4be587d2a3d4cdba4c55160",
-    "scale.mid|98|speakers": "59572e0856f9a7b6076631e59ef2657777c809032af28705559e6775c5bc6399"
+    "scale.mid|98|speakers": "59572e0856f9a7b6076631e59ef2657777c809032af28705559e6775c5bc6399",
+    "snare.mid|31|": "de652f4de537a169341c1d30a2197f4f8d1473d96c8002f9adaea7e6c0276328",
+    "snare.mid|31|speakers": "946cf1fabe573d1a6e2da125d3b11bf554e7fff0b98acd97bdeaa53e5a59d3e3",
+    "snare.mid|95|": "279b027fa8462cca280a0f9f6e06f422ccc1dbebeacfbda718a53fd244f21deb",
+    "snare.mid|95|speakers": "1df7c4bb9cb81f887da3fa1a43a68d86fe98e3b179ad73d635abc42da95281fd",
+    "snare.mid|98|": "151a52092aceff610c806e6e4618107392bda488fc3ea5c2d61d8d32fcfe57e9",
+    "snare.mid|98|speakers": "d11765681e01e04482e919632e11217f90c170bf46435e9322daab7d27557acb"
   }
 }

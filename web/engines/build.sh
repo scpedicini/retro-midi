@@ -23,10 +23,12 @@ stale() { [[ ! -f $2 || "$(cat "$1/config" 2>/dev/null)" != "$3" ]]; }
 ADL_OPTS=(-DCMAKE_BUILD_TYPE=Release "-DCMAKE_C_FLAGS=$CFLAGS" "-DCMAKE_CXX_FLAGS=$CFLAGS"
     -DlibADLMIDI_STATIC=ON -DlibADLMIDI_SHARED=OFF -DWITH_MIDIPLAY=OFF -DWITH_VLC_PLUGIN=OFF
     -DUSE_NUKED_EMULATOR=ON -DUSE_MAME_EMULATOR=ON -DUSE_YMFM_EMULATOR=ON)
-ADL_ID="$EMSDK_IMAGE $(git -C $ADL rev-parse HEAD) ${ADL_OPTS[*]}"
+source scripts/adlmidi-source.sh
+ADL_ID="$EMSDK_IMAGE $ADL_ID ${ADL_OPTS[*]}"
 if stale $ADL/build-wasm $ADL/build-wasm/libADLMIDI.a "$ADL_ID"; then
     rm -rf $ADL/build-wasm
-    emrun emcmake cmake -S $ADL -B $ADL/build-wasm "${ADL_OPTS[@]}"
+    prepare_adlmidi_source $ADL/build-wasm/patched
+    emrun emcmake cmake -S $ADL/build-wasm/patched -B $ADL/build-wasm "${ADL_OPTS[@]}"
     emrun cmake --build $ADL/build-wasm -j8 --target ADLMIDI_static
     echo "$ADL_ID" > $ADL/build-wasm/config
 fi

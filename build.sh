@@ -33,17 +33,19 @@ fi
 
 # 1. libADLMIDI (OPL2/OPL3 emulators + Windows FM driver banks), built once per pinned commit.
 scripts/fetch-deps.sh   # both libraries, at the commits pinned there
-ADL_COMMIT=$(git -C $ADL rev-parse HEAD)
+source scripts/adlmidi-source.sh
 ADL_OPTS=(-DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0
     -DlibADLMIDI_STATIC=ON -DlibADLMIDI_SHARED=OFF
     -DUSE_NUKED_EMULATOR=ON -DUSE_MAME_EMULATOR=ON -DUSE_YMFM_EMULATOR=ON)
-# A library is rebuilt from scratch when its commit or options change (recorded in build/config).
+ADL_ID="$ADL_ID ${ADL_OPTS[*]}"
+# A library is rebuilt from scratch when its sources or options change (recorded in build/config).
 stale() { [[ ! -f $2 || "$(cat $1/config 2>/dev/null)" != "$3" ]]; }
-if stale $ADL/build $ADL/build/libADLMIDI.a "$ADL_COMMIT ${ADL_OPTS[*]}"; then
+if stale $ADL/build $ADL/build/libADLMIDI.a "$ADL_ID"; then
     rm -rf $ADL/build
-    cmake -S $ADL -B $ADL/build "${ADL_OPTS[@]}"
+    prepare_adlmidi_source $ADL/build/patched
+    cmake -S $ADL/build/patched -B $ADL/build "${ADL_OPTS[@]}"
     cmake --build $ADL/build -j8 --target ADLMIDI_static
-    print -r -- "$ADL_COMMIT ${ADL_OPTS[*]}" > $ADL/build/config
+    print -r -- "$ADL_ID" > $ADL/build/config
 fi
 
 # 2. FluidSynth (the Windows 98 engine), built once per pinned release as a static library with

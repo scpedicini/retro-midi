@@ -1,0 +1,7 @@
+--- a/src/chips/mame/mame_fmopl.cpp
++++ b/src/chips/mame/mame_fmopl.cpp
+@@ -1201,1 +1201,3 @@
+-	OPL->eg_timer_add  = uint32_t((1<<EG_SH)  * OPL_FREQBASE);
++	// Clock the rhythm noise register at the chip sample rate (see advance_noise).
++	OPL->noise_f = uint32_t((1 << FREQ_SH) * OPL_FREQBASE);
++	OPL->eg_timer_add  = uint32_t((1<<EG_SH)  * OPL_FREQBASE);

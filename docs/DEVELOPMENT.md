@@ -25,6 +25,10 @@ The version comes from git: a `vX.Y.Z` tag on the current commit, or `0.0.0` oth
 - Windows 95: libADLMIDI bank 58 (The Fat Man's Win9x set), the Win9x volume model, Nuked OPL3 emulation.
 - Windows 98: FluidSynth with `gm.sf2` and linear interpolation.
 
+Both builds apply `scripts/adlmidi.patch` to a copy of the pinned source in their build directory. It starts the MAME OPL2 rhythm noise clock. Without it, the Windows 3.1 snare produces a strong 260 Hz tone that doubles in frequency when a closed hi-hat joins it. The patch hash is part of each library's build cache key.
+
+The Mac smoke test checks both hits in `tests/fixtures/snare.mid` for the unwanted tones. The web tests compare the same fixture with the Mac render. When updating libADLMIDI, check whether upstream has fixed the clock before carrying the patch forward.
+
 ## Command line
 
 ```sh
