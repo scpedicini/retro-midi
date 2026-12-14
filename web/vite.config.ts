@@ -4,7 +4,7 @@ import http from 'node:http';
 import net, { type AddressInfo } from 'node:net';
 import os from 'node:os';
 import basicSsl from '@vitejs/plugin-basic-ssl';
-import type { Plugin } from 'vite';
+import { loadEnv, type Plugin } from 'vite';
 import { defineConfig } from 'vitest/config';
 
 // pnpm dev (SSL=1): one address that works however it's opened. Port 7722 takes both HTTP and HTTPS
@@ -42,7 +42,8 @@ function frontDoor(): Plugin {
           client.on('close', () => inner.destroy());
         });
       });
-      door.listen(DEV_PORT);
+      // On a .env change Vite configures the replacement before it closes the old listener.
+      vite.once('listening', () => door.listen(DEV_PORT));
       vite.on('close', () => { door.close(); plain.close(); });
       server.printUrls = () => {
         const lan = Object.values(os.networkInterfaces()).flat()
@@ -74,8 +75,11 @@ function soundFontHash(): string | null {
  *  from a secret). https:// URLs only (a /path for the tests); other lines are skipped, named by
  *  number since build logs can be public. None, or no hash to check copies against: nowhere, and
  *  Windows 98 mode asks the visitor for the file. */
-function soundFontSources(hash: string | null): string[] {
-  const lines = (process.env.GM_SOURCE ?? '').split(/[\r\n]+/).map(s => s.trim()).filter(Boolean);
+function soundFontSources(hash: string | null, localDev: boolean): string[] {
+  // Vite hasn't loaded .env.development.local yet when this config runs. Keep it out of builds.
+  const sources = process.env.GM_SOURCE
+    ?? (localDev ? loadEnv('development', import.meta.dirname, 'GM_SOURCE').GM_SOURCE : undefined);
+  const lines = (sources ?? '').split(/[\r\n]+/).map(s => s.trim()).filter(Boolean);
   if (lines.length && !hash) {
     console.warn('GM_SOURCE ignored: golden.json has no sf2 hash to check downloads against');
     return [];
@@ -87,10 +91,13 @@ function soundFontSources(hash: string | null): string[] {
   });
 }
 
-export default defineConfig({
+export default defineConfig(({ command, mode }) => ({
   plugins: process.env.SSL ? [basicSsl(), frontDoor()] : [],
-  define: { __APP_VERSION__: JSON.stringify(versionLine()), 
-    __SOUND_FONT_SOURCES__: JSON.stringify(soundFontSources(soundFontHash())), __SOUND_FONT_SHA256__: JSON.stringify(soundFontHash()) },
+  define: {
+    __APP_VERSION__: JSON.stringify(versionLine()),
+    __SOUND_FONT_SOURCES__: JSON.stringify(soundFontSources(soundFontHash(), command === 'serve' && mode === 'development')),
+    __SOUND_FONT_SHA256__: JSON.stringify(soundFontHash()),
+  },
   worker: { format: 'es' },
   build: {
     rolldownOptions: {
@@ -111,4 +118,4 @@ export default defineConfig({
     include: ['tests/unit/**/*.test.ts'],
     testTimeout: 120_000,
   },
-});
+}));

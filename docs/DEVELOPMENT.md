@@ -80,6 +80,17 @@ pnpm test:browser               # Chromium, Firefox and WebKit
 sent to HTTPS, which audio needs off localhost (a self-signed certificate; the browser warns once per
 device). Behind it, Vite itself listens on 7725 on this computer only. The browser tests use 7723.
 
+For Windows 98, **File > Locate GM.SF2** saves a copy in that browser for the current origin.
+Changing the protocol, host or port gives you separate storage. To test the automatic download,
+use a fresh browser profile and set `GM_SOURCE` in the Git-ignored `web/.env.development.local`.
+Use one direct HTTPS URL per line inside a single pair of quotes, in preference order.
+The browser must be able to read the file from localhost (CORS), and its SHA-256 must match
+`tests/fixtures/golden.json`. The URLs are visible to the browser, so keep credentials out of them.
+
+`pnpm dev` reads that file. An explicit `GM_SOURCE` in the environment takes precedence.
+The production build gets its list from the `GM_SOURCE` GitHub Actions secret. Without sources
+or a saved copy, Windows 98 prompts for the file. Keep the sound bank out of `web/public`.
+
 The parity tests compare against `tests/fixtures/golden.json`, the SHA-256s of the Mac app's
 renders of `tests/fixtures/*.mid`. After a change that's meant to change the sound, run
 `tests/make-golden.sh [gm.sf2]` and commit the new file (without a sound font it keeps the Windows 98
