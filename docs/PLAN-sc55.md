@@ -303,6 +303,31 @@ starts with a spike and a go/no-go, **before** the shared window changes.
 - **Gate:** at least 3× real time in the Worker in all three browsers, a boot under 3 s, and no underruns in a
   ten-minute run under that load. Otherwise the web keeps three modes, and the plan records why.
 
+### W0 results — 18 December 2026
+
+**No-go for the web.** Keep the browser's three Windows modes. The four-block buffer ran dry
+in Safari and Firefox. W1 and W2 are conditional on passing this test and are deferred.
+
+The spike linked the 88lib static archives with Emscripten 4.0.23, native WASM exceptions,
+no threads or JIT, the Mac floating-point flags and memory growth. The module was 1,527,497 bytes.
+One worker used a 17,039,360-byte WASM heap (about 49 MiB for three, excluding browser overhead).
+A loop of 900 blocks of 512 frames with eight channels of note traffic gave these results.
+
+| Browser | Boot | Render speed |
+|---|---:|---:|
+| Chrome | 652 ms | 6.37× |
+| Installed Firefox | 915 ms | 4.85× |
+| Playwright WebKit | 511 ms | 7.97× |
+
+The separate delivery test used a muted 44.1 kHz AudioWorklet. Four credits bounded the queue,
+with 512-frame buffers transferred over a MessagePort. During playback a second worker booted
+and took over, followed by a second port change 100 ms later while its replacement booted.
+Two more workers rendered in parallel to simulate offline jobs. Safari 26.6.1 first starved
+at 2.76 s and Firefox at 28.26 s. With a Windows 95 render scanning the peak of Final Showdown
+and a separate full-speed SC-55 render, Safari starved at 31.11 s and Firefox at 0.23 s.
+These are first failures under load, not isolated throughput measurements. The test stopped
+on starvation. Browser PCM parity and full export integration remain unverified.
+
 ### W1: the ROMs on the web
 
 - `ROLAND_SOURCE` (one URL per line, best first): `vite.config.ts` writes the list into the page; `pnpm dev` reads

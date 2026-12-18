@@ -1,6 +1,5 @@
-// The web window must match the Mac app's drawing pixel for pixel: each UI state in
-// tests/fixtures/snapshots/cases.json is drawn here and compared with the Mac's PNG of it
-// (made by tests/make-snapshots.sh).
+// The web window must match the three-mode baseline pixel for pixel: each UI state in
+// tests/fixtures/snapshots/cases.json retains the original three-mode Mac captures.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
 import { PNG } from 'pngjs';
@@ -12,7 +11,7 @@ interface Case {
 }
 const spec: { version: string; cases: Case[] } = JSON.parse(readFileSync(repo('tests/fixtures/snapshots/cases.json'), 'utf8'));
 
-test('the window, its menus and About match the Mac app', async ({ page }, info) => {
+test('the window, its menus and About match the three-mode baseline', async ({ page }, info) => {
   await openApp(page);
   const drawn: Record<string, { w: number; h: number; rgba: string }> = await page.evaluate(async ({ cases, version }) => {
     const { model, app } = (window as any).retromidi;
