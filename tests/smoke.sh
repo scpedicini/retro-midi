@@ -69,3 +69,14 @@ with wave.open(sys.argv[1]) as wav:
                 sys.exit(f"snare at {start}s has {fraction:.1%} of its energy at {hz} Hz")
 PY
 print "ok   Windows 3.1 snare noise with and without the hi-hat"
+
+$BIN --test-sequencer
+if [[ -n ${RETROMIDI_SC55_ROMS:-} || -d "$HOME/Library/Application Support/RetroMIDI/sc55" ]]; then
+    $BIN --test-sc tests/fixtures
+    for pass in 1 2; do
+        $BIN --render sc tests/fixtures/gs/setup.mid $OUT/sc-$pass.wav
+    done
+    cmp $OUT/sc-1.wav $OUT/sc-2.wav
+else
+    print "skip Sound Canvas audio (set RETROMIDI_SC55_ROMS)"
+fi

@@ -218,8 +218,8 @@ final class PlayerModel {
 
     private func makeRenderer(at pos: Double, peak: Float) throws -> Renderer {
         guard let m = midi else { throw EngineError.failed("No file loaded") }
-        let smf = m.smfData(for: m.resolve(mapper, for: profile))
-        let engine = try profile.makeEngine(midi: m, smf: smf, sampleRate: AudioOut.sampleRate)
+        let mode = m.resolve(mapper, for: profile)
+        let engine = try profile.makeEngine(midi: m, smf: m.smfData(for: mode), sampleRate: AudioOut.sampleRate, mapper: mode, live: true)
         if pos > 0.05 { engine.seek(to: pos) }
         return Renderer(engine: engine, profile: profile, gain: SongLevel.gain(for: profile, peak: peak),
                         sampleRate: AudioOut.sampleRate)
@@ -234,7 +234,7 @@ final class PlayerModel {
         guard let m = midi else { return }
         defer { measureOtherHardware(m) }
         let key = levelKey(m)
-        guard let peak = knownPeak(key) else {
+        guard let peak = profile.level == .measured ? knownPeak(key) : 0 else {
             if !(keepingAudio && out.hasRenderer) {
                 out.swap(nil, playing: false)
                 pausedAt = pos
@@ -287,7 +287,7 @@ final class PlayerModel {
     }
 
     private func measureOtherHardware(_ m: MIDIFile) {
-        for p in Profile.allCases where p != profile {
+        for p in Profile.allCases where p != profile && p.level == .measured {
             let key = LevelKey(profile: p, mapper: m.resolve(mapper, for: p))
             if knownPeak(key) == nil && !unmeasurable.contains(key) { measureLevel(of: m, for: key, urgent: false) }
         }
@@ -441,9 +441,9 @@ enum Exporter {
     static func render(midi: MIDIFile, profile: Profile, mapper: MapperMode, cheapSpeakers: Bool,
                        peak known: Float? = nil, to url: URL) throws -> Float {
         let sr = AudioOut.sampleRate
-        let peak = try known ?? SongLevel.measurePeak(midi: midi, profile: profile, mapper: mapper, sampleRate: sr)
+        let peak = try profile.level == .measured ? known ?? SongLevel.measurePeak(midi: midi, profile: profile, mapper: mapper, sampleRate: sr) : 0
         let gain = SongLevel.gain(for: profile, peak: peak)
-        let engine = try profile.makeEngine(midi: midi, smf: midi.smfData(for: mapper), sampleRate: sr)
+        let engine = try profile.makeEngine(midi: midi, smf: midi.smfData(for: mapper), sampleRate: sr, mapper: mapper)
         let renderer = Renderer(engine: engine, profile: profile, gain: gain, sampleRate: sr)
         renderer.cheapSpeakers = cheapSpeakers
         let fmt = AVAudioFormat(standardFormatWithSampleRate: sr, channels: 2)!

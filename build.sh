@@ -71,13 +71,45 @@ if stale $FS/build $FS/build/src/libfluidsynth.a "$FS_COMMIT ${FS_OPTS[*]}"; the
     print -r -- "$FS_COMMIT ${FS_OPTS[*]}" > $FS/build/config
 fi
 
-# 3. Swift build.
+# 3. 88emu (the Roland Sound Canvas mode), from gearmulator, as one static library (lib88emu.a)
+#    behind its C interface. Every other gearmulator synth is off, and so are its plugins.
+#    Custom build type: gearmulator's Release adds -Ofast (fast math) and -flto, which would make the
+#    output depend on the compiler's choices and keep the web build from matching it. With plain
+#    -O3 it renders the SC-55 about 7x faster than real time on an M1 Max.
+GM=ThirdParty/gearmulator
+GM_COMMIT=$(git -C $GM rev-parse HEAD)
+GM_FLAGS="-O3 -DNDEBUG -ffp-contract=off"
+GM_OPTS=(-G "Unix Makefiles" -DCMAKE_BUILD_TYPE=Deterministic -DCHIPS_FORCE_NO_JIT=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0
+    "-DCMAKE_C_FLAGS=$GM_FLAGS" "-DCMAKE_CXX_FLAGS=$GM_FLAGS" -DBUILD_TESTING=OFF
+    -Dgearmulator_BUILD_JUCEPLUGIN=OFF -Dgearmulator_BUILD_JUCEPLUGIN_CLAP=OFF -Dgearmulator_BUILD_INSTALLER=OFF
+    -Dgearmulator_SYNTH_88EMU=ON -Dgearmulator_SYNTH_OSIRUS=OFF -Dgearmulator_SYNTH_OSTIRUS=OFF
+    -Dgearmulator_SYNTH_VAVRA=OFF -Dgearmulator_SYNTH_XENIA=OFF -Dgearmulator_SYNTH_NODALRED2X=OFF
+    -Dgearmulator_SYNTH_JE8086=OFF -Dgearmulator_SYNTH_SXX330=OFF -Dgearmulator_SYNTH_OL3S=OFF
+    -Dgearmulator_SYNTH_CANDYVERB=OFF -Dgearmulator_SYNTH_DIGISPACE=OFF -Dgearmulator_SYNTH_JADE=OFF
+    -Dgearmulator_COMPONENT_DSPBRIDGE=OFF)
+GM_LIB=$GM/build-mac/source/ronaldo/88emu/88lib/lib88emu.a
+# Rebuilt from scratch when the commit, a submodule's commit or the options change.
+GM_ID="$GM_COMMIT $(git -C $GM submodule status --recursive | shasum | cut -c1-12) ${GM_OPTS[*]}"
+if stale $GM/build-mac $GM_LIB "$GM_ID"; then
+    rm -rf $GM/build-mac
+    cmake -S $GM -B $GM/build-mac "${GM_OPTS[@]}" > $GM/configure-mac.log
+    if grep -Eq -- '-Ofast|-ffast-math|-flto' $GM/build-mac/compile_commands.json; then
+        print -u2 "Unexpected floating-point or link optimizations in 88emu"
+        exit 1
+    fi
+    # libtool warns about object files with the same name in two of the merged archives; it keeps both.
+    cmake --build $GM/build-mac -j8 --target 88emu_bundle  > $GM/build-mac/build.log
+    [[ -f $GM_LIB ]] || { print -u2 "Building lib88emu.a failed"; exit 1 }
+    print -r -- "$GM_ID" > $GM/build-mac/config
+fi
+
+# 4. Swift build.
 # SwiftPM doesn't notice when a library above changes, so always relink (about a second).
 rm -f .build/release/RetroMIDI
 swift build -c release
 BIN=.build/release/RetroMIDI
 
-# 4. Bundle.
+# 5. Bundle.
 APP=build/RetroMIDI.app
 rm -rf $APP
 mkdir -p $APP/Contents/MacOS $APP/Contents/Resources
@@ -128,8 +160,21 @@ cp $ADL/src/chips/ymfm/LICENSE $LIC/ymfm-BSD-3-Clause.txt
 cp $ADL/fm_banks_new/LICENSE-TheFatMan.txt $LIC/TheFatMan-FM-patches-MIT.txt
 cp $FS/LICENSE $LIC/FluidSynth-LGPL-2.1.txt
 cp Sources/CSpeakers/LICENSE-musl.txt $LIC/musl-MIT.txt
+# lib88emu.a: gearmulator and dsp56300 (GPL-3), the SC-55 sound chip from Nuked-SC55 (GPL-2.0 or
+# later, credited in its source), libresample (LGPL-2.1 or BSD) and asmjit (zlib).
+cp $GM/LICENSE.md $LIC/gearmulator-88emu-GPL-3.0.md
+cp $GM/source/cpu/dsp56300/source/asmjit/LICENSE.md $LIC/asmjit-Zlib.md
+cp $GM/source/3rdparty/libresample/LICENSE-LGPL.txt $LIC/libresample-LGPL-2.1.txt
+cp $GM/source/3rdparty/libresample/LICENSE-BSD.txt $LIC/libresample-BSD.txt
+sed -n '1,/\*\//p' $GM/source/ronaldo/custom_chips/gp/gp.cpp > $LIC/Nuked-SC55-notice.txt
 
-# 5. Sign ad-hoc with a stable requirement (no certificate needed; see knowledge-base
+sed -n '1,/\*\//p' $GM/source/ronaldo/custom_chips/la32/la32.cpp > $LIC/Nuked-MT32-notice.txt
+sed -n '1,/\*\//p' $GM/source/ronaldo/custom_chips/mt32reverb/mt32reverb.cpp > $LIC/mt32reverb-notice.txt
+sed -n '1,/\*\//p' $GM/source/framework/synthLib/midi/rcpDecoder.cpp > $LIC/rcm2smf-MIT.txt
+# Same BSD-3 terms, with the resampler's copyright holder.
+sed 's/2021, Aaron Giles/Olivier Galibert/' $ADL/src/chips/ymfm/LICENSE > $LIC/MAME-resampler-BSD-3-Clause.txt
+
+# 6. Sign ad-hoc with a stable requirement (no certificate needed; see knowledge-base
 #    docs/macos-apps-without-xcode.md).
 xattr -cr $APP
 codesign --force --sign - --timestamp=none \
@@ -137,7 +182,7 @@ codesign --force --sign - --timestamp=none \
 codesign --verify --strict $APP
 print "Built $APP (version $VERSION, build $BUILD_NUMBER)"
 
-# 6. Release packages.
+# 7. Release packages.
 if [[ $MODE == --release ]]; then
     DIST=dist
     rm -rf $DIST build/dmg
@@ -157,7 +202,7 @@ if [[ $MODE == --release ]]; then
     print "Packaged:"; ls -la $DIST
 fi
 
-# 7. Optional install.
+# 8. Optional install.
 if [[ $MODE == --install ]]; then
     DEST=~/Applications/RetroMIDI.app
     mkdir -p ~/Applications

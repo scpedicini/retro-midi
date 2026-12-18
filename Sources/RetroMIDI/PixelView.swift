@@ -274,7 +274,7 @@ final class PixelView: NSView, NSMenuItemValidation {
         let label = " Sound Hardware "
         c.fill(gx0 + 6, top - 1, c.textWidth(label), 3, Pal.white)
         c.text(label, gx0 + 6, top - 6, Pal.black)
-        for p in Profile.allCases {
+        for p in Profile.allCases.prefix(3) {
             let ry = top + 9 + p.rawValue * 16
             radio(gx0 + 8, ry, selected: model.profile == p)
             c.text(p.radioLabel, gx0 + 26, ry, Pal.black)
@@ -368,7 +368,7 @@ final class PixelView: NSView, NSMenuItemValidation {
             let mn: [Profile: String] = [.win31: "Windows &3.1 - Sound Blaster (OPL2 FM)",
                                          .win95: "Windows &95 - Sound Blaster 16 (OPL3 FM)",
                                          .win98: "Windows 98/&XP - GS Wavetable SW Synth"]
-            return Profile.allCases.map { p in
+            return Profile.allCases.prefix(3).map { p in
                 MenuEntry(title: mn[p] ?? p.radioLabel, checked: m.profile == p, action: { [weak self] in self?.chooseProfile(p) })
             } + [
                 .separator,
