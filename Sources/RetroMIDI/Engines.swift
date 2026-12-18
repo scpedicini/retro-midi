@@ -13,7 +13,7 @@ enum Profile: Int, CaseIterable {
     case win31 = 0, win95, win98, soundCanvas
 
     enum Level: Equatable { case measured, fixed(Float) }
-    var level: Level { self == .soundCanvas ? .fixed(1) : .measured }
+    var level: Level { self == .soundCanvas ? .fixed(maxGain) : .measured }
 
     var radioLabel: String {
         switch self {
@@ -58,7 +58,7 @@ enum Profile: Int, CaseIterable {
         case .win31: return 6.0
         case .win95: return 2.2
         case .win98: return 1.1
-        case .soundCanvas: return 1
+        case .soundCanvas: return 1.5
         }
     }
 
@@ -74,6 +74,7 @@ enum Profile: Int, CaseIterable {
                     mapper: MapperMode = .auto, live: Bool = false) throws -> SynthEngine {
         if self == .soundCanvas {
             let score = try CanvasScore(midi, mapper: midi.resolve(mapper, for: self))
+            if live { return SoundCanvasEngine(score: score) }
             return try CanvasRenderer(score: score, device: CanvasDevice())
         }
         let smf = smf()
@@ -159,6 +160,11 @@ protocol SynthEngine: AnyObject {
     /// 0 means the song (including its release tail) is over.
     func render(_ left: UnsafeMutablePointer<Float>, _ right: UnsafeMutablePointer<Float>, frames: Int) -> Int
     func seek(to seconds: Double)
+    func setPlaying(_ playing: Bool)
+}
+
+extension SynthEngine {
+    func setPlaying(_ playing: Bool) {}
 }
 
 // MARK: - OPL FM through libADLMIDI

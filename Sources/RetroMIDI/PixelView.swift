@@ -650,6 +650,7 @@ final class PixelView: NSView, NSMenuItemValidation {
         case "1": chooseProfile(.win31)
         case "2": chooseProfile(.win95)
         case "3": chooseProfile(.win98)
+        case "4": chooseProfile(.soundCanvas)
         case "s": model.setCheapSpeakers(!model.cheapSpeakers)
         default:
             switch e.keyCode {

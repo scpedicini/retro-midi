@@ -79,6 +79,147 @@ enum CanvasChecks {
             sqrt(samples.reduce(Float(0)) { $0 + $1 * $1 } / Float(samples.count))
         }
         try check(abs(20 * log10(rms(attack) / rms(replay))) < 1, "default program after seek")
+        // Keep a volume write across Reset All Controllers. Compare with a
+        // control take at the same seek point, with only CC121 omitted.
+        func afterReset(_ reset: Bool) throws -> Float {
+            var track: [UInt8] = [0, 0xb0, 7, 50]
+            if reset { track += [0, 0xb0, 121, 0] }
+            track += [96, 0x90, 60, 100, 96, 0xff, 47, 0]
+            var data: [UInt8] = Array("MThd".utf8) + [0,0,0,6,0,0,0,1,0,96]
+            data += Array("MTrk".utf8) + [0,0,0,UInt8(track.count)] + track
+            let test = try CanvasScore(MIDIFile(data: Data(data)), mapper: .all)
+            let renderer = try CanvasRenderer(score: test, device: CanvasDevice(), start: 22050)
+            return rms(samples(renderer, block: 512, limit: 11025))
+        }
+        let ratio = try afterReset(true) / afterReset(false)
+        try check(abs(20 * log10(ratio)) < 1, "CC121 lost volume")
         print("Sound Canvas offline checks passed")
+    }
+
+    static func measure(_ paths: [String]) throws {
+        for path in paths {
+            let midi = try MIDIFile(data: Data(contentsOf: URL(fileURLWithPath: path)))
+            let score = try CanvasScore(midi, mapper: midi.resolve(.auto, for: .soundCanvas))
+            let renderer = try CanvasRenderer(score: score, device: CanvasDevice())
+            var l = [Float](repeating: 0, count: 4096), r = l
+            var speakers = SpeakerSim(sampleRate: 44100)
+            var peaks: [Float] = [0, 0]
+            var clips = [0, 0]
+            var energy = 0.0, count = 0
+            while true {
+                let n = renderer.render(&l, &r, frames: 4096)
+                if n == 0 { break }
+                count += n * 2
+                for i in 0..<n {
+                    l[i] *= Profile.soundCanvas.maxGain
+                    r[i] *= Profile.soundCanvas.maxGain
+                }
+                for mode in 0...1 {
+                    if mode == 1 { speakers.process(&l, &r, frames: n) }
+                    for channel in [l, r] {
+                        for value in channel.prefix(n) {
+                            peaks[mode] = max(peaks[mode], abs(value))
+                            if abs(value) > 1 { clips[mode] += 1 }
+                            if mode == 0 { energy += Double(value * value) }
+                        }
+                    }
+                }
+            }
+            print(path, "direct/speakers peaks", peaks, "clips", clips, "direct RMS", sqrt(energy / Double(count)))
+        }
+    }
+
+    static func live(_ url: URL, seconds: Double) throws {
+        let model = PlayerModel()
+        model.savesSettings = false
+        model.muteForTest()
+        model.previewSettings(profile: .soundCanvas, mapper: .auto, cheapSpeakers: false)
+        func wait(_ interval: Double) {
+            let deadline = Date().addingTimeInterval(interval)
+            while Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+                model.tick()
+            }
+        }
+        func audible() throws -> CanvasSession {
+            for _ in 0..<500 {
+                if let session = model.canvasSession, session.audibleDelay != nil { return session }
+                wait(0.01)
+            }
+            throw EngineError.failed(model.statusText ?? "No audible Sound Canvas playback")
+        }
+        model.warmCanvas()
+        model.open(url)
+        model.pause()
+        model.seek(to: 0)
+        wait(0.1)
+        model.play()
+        let initial = try audible()
+        print("First audio after boot", initial.audibleDelay!)
+        try check(initial.audibleDelay! < 0.05, "fresh start latency")
+        model.pause()
+        let frozen = model.position
+        wait(0.1)
+        try check(model.position == frozen, "pause")
+        model.play()
+        try check(model.canvasSession === initial, "resume")
+        model.stop()
+        model.play()
+        let restarted = try audible()
+        try check(restarted !== initial, "restart generation")
+        print("Restart delay", restarted.audibleDelay!)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let midi = try MIDIFile(data: Data(contentsOf: url))
+        let paths = (0...2).map { folder.appendingPathComponent("export-\($0).wav") }
+        func export(_ path: URL) throws {
+            try Exporter.render(midi: midi, profile: .soundCanvas, mapper: midi.resolve(.auto, for: .soundCanvas),
+                                cheapSpeakers: false, to: path)
+        }
+        try export(paths[0])
+        let group = DispatchGroup()
+        for path in paths.dropFirst() {
+            DispatchQueue.global().async(group: group) { try? export(path) }
+        }
+        model.pause()
+        model.setProfile(.win95)
+        wait(0.1)
+        model.setProfile(.soundCanvas)
+        model.seek(to: 0)
+        try check(model.canvasSession == nil, "paused switch spent a device")
+        model.play()
+        for i in 0..<10 {
+            if i % 3 == 0 {
+                model.setProfile(.win31)
+                model.setProfile(.soundCanvas)
+            }
+            model.seek(to: Double(i % 3) * 0.25)
+            wait(0.03)
+        }
+        model.open(url)
+        let latest = try audible()
+        try check(latest !== restarted, "new song")
+        while group.wait(timeout: .now()) != .success { wait(0.02) }
+        for path in paths.dropFirst() {
+            try check(FileManager.default.contentsEqual(atPath: path.path, andPath: paths[0].path), "concurrent export")
+        }
+        print("Concurrent exports matched")
+        model.open(url)
+        var active = try audible()
+        let end = Date().addingTimeInterval(seconds)
+        var gaps = 0
+        while Date() < end {
+            wait(0.03)
+            if model.state == .stopped {
+                gaps += active.underruns
+                model.play()
+                active = try audible()
+            }
+        }
+        gaps += active.underruns
+        print("Playback", seconds, "seconds, underruns", gaps)
+        let late = model.reportTiming()
+        try check(gaps == 0 && late == 0, "audio delivery")
     }
 }

@@ -12,6 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var view: PixelView!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        model.warmCanvas()
         buildMainMenu()
         view = PixelView(model: model)
         window = RetroWindow(contentRect: view.frame, styleMask: [.borderless, .miniaturizable],
@@ -137,7 +138,9 @@ func runCLI(_ args: [String]) -> Never {
     }
     do {
         SoundCanvasROMs.override = take("--roms") ?? ProcessInfo.processInfo.environment["RETROMIDI_SC55_ROMS"]
-        if flag("--test-sequencer") {
+        if flag("--measure-sc") {
+            try CanvasChecks.measure(a)
+        } else if flag("--test-sequencer") {
             try CanvasChecks.sequencer()
         } else if let directory = take("--test-sc") {
             try CanvasChecks.offline(URL(fileURLWithPath: directory))
@@ -190,6 +193,11 @@ func runCLI(_ args: [String]) -> Never {
             try view.writeSnapshot(to: URL(fileURLWithPath: out), scale: scale)
             print("wrote \(out)")
         } else if let path = take("--selftest") {
+            if flag("--sc") {
+                let seconds = take("--seconds").flatMap(Double.init) ?? 5
+                try CanvasChecks.live(URL(fileURLWithPath: path), seconds: seconds)
+                exit(0)
+            }
             // Drives the real-time path with output muted: play, switch hardware mid-song, seek, pause.
             let model = PlayerModel()
             let saved = (model.profile, model.mapper)

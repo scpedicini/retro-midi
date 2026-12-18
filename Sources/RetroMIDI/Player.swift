@@ -14,6 +14,11 @@ final class AudioOut {
         var playing = false
         var finished = false
         var cheap = false
+        var lastCallback: UInt64 = 0
+        var longestInterval = 0.0
+        var longestRender = 0.0
+        var lateCallbacks = 0
+        var measure = false
     }
 
     private let engine = AVAudioEngine()
@@ -31,7 +36,16 @@ final class AudioOut {
             guard bufs.count >= 2,
                   let l = bufs[0].mData?.assumingMemoryBound(to: Float.self),
                   let r = bufs[1].mData?.assumingMemoryBound(to: Float.self) else { return noErr }
+            let begin = DispatchTime.now().uptimeNanoseconds
             st.lock.lock()
+            if st.measure {
+                let elapsed = Double(begin - st.lastCallback) / 1e9
+                if st.lastCallback > 0 {
+                    st.longestInterval = max(st.longestInterval, elapsed)
+                    if elapsed > 2 * Double(n) / AudioOut.sampleRate { st.lateCallbacks += 1 }
+                }
+                st.lastCallback = begin
+            }
             if st.playing, let rd = st.renderer {
                 rd.cheapSpeakers = st.cheap
                 if rd.render(l, r, frames: n) == 0 {
@@ -43,6 +57,7 @@ final class AudioOut {
                 r.update(repeating: 0, count: n)
                 isSilence.pointee = true
             }
+            if st.measure { st.longestRender = max(st.longestRender, Double(DispatchTime.now().uptimeNanoseconds - begin) / 1e9) }
             st.lock.unlock()
             return noErr
         }
@@ -60,7 +75,20 @@ final class AudioOut {
         engine.stop()
     }
 
-    func setMuted(_ muted: Bool) { engine.mainMixerNode.outputVolume = muted ? 0 : 1 }
+    func setMuted(_ muted: Bool) {
+        engine.mainMixerNode.outputVolume = muted ? 0 : 1
+        shared.lock.lock()
+        shared.measure = muted
+        shared.lock.unlock()
+    }
+
+    func reportTiming() -> Int {
+        shared.lock.lock()
+        let stats = (shared.longestInterval, shared.longestRender, shared.lateCallbacks)
+        shared.lock.unlock()
+        print("Longest callback interval", stats.0, "render including lock", stats.1, "late callbacks", stats.2)
+        return stats.2
+    }
 
     func start() throws {
         if !started {
@@ -74,6 +102,7 @@ final class AudioOut {
         let old = shared.renderer
         shared.renderer = r
         shared.playing = p && r != nil
+        r?.engine.setPlaying(shared.playing)
         shared.finished = false
         shared.lock.unlock()
         _ = old   // released here, off the audio thread
@@ -81,7 +110,12 @@ final class AudioOut {
 
     var hasRenderer: Bool { shared.lock.lock(); defer { shared.lock.unlock() }; return shared.renderer != nil }
 
-    func setPlaying(_ p: Bool) { shared.lock.lock(); shared.playing = p && shared.renderer != nil; shared.lock.unlock() }
+    func setPlaying(_ p: Bool) {
+        shared.lock.lock()
+        defer { shared.lock.unlock() }
+        shared.playing = p && shared.renderer != nil
+        shared.renderer?.engine.setPlaying(shared.playing)
+    }
     func setCheapSpeakers(_ on: Bool) { shared.lock.lock(); shared.cheap = on; shared.lock.unlock() }
 
     func withRenderer<T>(_ body: (Renderer?) -> T) -> T {
@@ -96,7 +130,10 @@ final class AudioOut {
         guard let r = shared.renderer else { return }
         r.engine.seek(to: seconds)
         shared.finished = false
-        if resume { shared.playing = true }
+        if resume {
+            shared.playing = true
+            r.engine.setPlaying(true)
+        }
     }
 
     func takeFinished() -> Bool {
@@ -131,8 +168,37 @@ final class PlayerModel {
     private var announced: LevelKey?                        // the turned-down notice was shown for this
     /// Levels are remembered between launches; --selftest turns this off to exercise measuring.
     var remembersLevels = true
+    var savesSettings = true
     private static let scanningText = "Checking the song's level..."
     private static let loweredText = "Volume lowered"
+
+    private var waitingForCanvas = false
+    private var previousProfile: Profile = .win31
+    private static let starting = "Starting the Sound Canvas..."
+
+    var canvasSession: CanvasSession? {
+        out.withRenderer { ($0?.engine as? SoundCanvasEngine)?.session }
+    }
+
+    func warmCanvas() {
+        guard profile == .soundCanvas, !SoundCanvasService.shared.ready, !waitingForCanvas else { return }
+        waitingForCanvas = true
+        flash(Self.starting, seconds: 600)
+        SoundCanvasService.shared.warm { [weak self] error in
+            guard let self else { return }
+            self.waitingForCanvas = false
+            guard self.profile == .soundCanvas else { return }
+            if let error {
+                self.profile = self.previousProfile
+                if self.savesSettings { UserDefaults.standard.set(self.profile.rawValue, forKey: "profile") }
+                if !self.out.hasRenderer { self.reloadKeepingPosition() }
+                self.flash(String(describing: error), seconds: 8)
+            } else {
+                self.flashUntil = .distantPast
+                self.reloadKeepingPosition()
+            }
+        }
+    }
 
     init() {
         let d = UserDefaults.standard
@@ -179,6 +245,7 @@ final class PlayerModel {
     }
 
     /// Silences output but keeps the render callback running (for --selftest).
+    func reportTiming() -> Int { out.reportTiming() }
     func muteForTest() { out.setMuted(true) }
 
     /// Sets what the window shows without saving it as the user's settings (used for UI snapshots).
@@ -220,7 +287,7 @@ final class PlayerModel {
         guard let m = midi else { throw EngineError.failed("No file loaded") }
         let mode = m.resolve(mapper, for: profile)
         let engine = try profile.makeEngine(midi: m, smf: m.smfData(for: mode), sampleRate: AudioOut.sampleRate, mapper: mode, live: true)
-        if pos > 0.05 { engine.seek(to: pos) }
+        if pos > 0.05 || (profile == .soundCanvas && pos > 0) { engine.seek(to: pos) }
         return Renderer(engine: engine, profile: profile, gain: SongLevel.gain(for: profile, peak: peak),
                         sampleRate: AudioOut.sampleRate)
     }
@@ -232,6 +299,27 @@ final class PlayerModel {
     /// the current sound playing (a hardware switch mid-song), otherwise output is silent.
     private func rebuild(at pos: Double, then next: State, keepingAudio: Bool = false) {
         guard let m = midi else { return }
+        if profile == .soundCanvas && m.format == 2 {
+            if keepingAudio {
+                profile = previousProfile
+                if savesSettings { UserDefaults.standard.set(profile.rawValue, forKey: "profile") }
+            } else {
+                out.swap(nil, playing: false)
+                state = .stopped
+                pausedAt = 0
+            }
+            flash("Sound Canvas can't play format-2 MIDI files")
+            return
+        }
+        if profile == .soundCanvas && !SoundCanvasService.shared.ready {
+            if !keepingAudio || !out.hasRenderer {
+                out.swap(nil, playing: false)
+                pausedAt = pos
+                state = next
+            }
+            warmCanvas()
+            return
+        }
         defer { measureOtherHardware(m) }
         let key = levelKey(m)
         guard let peak = profile.level == .measured ? knownPeak(key) : 0 else {
@@ -363,8 +451,11 @@ final class PlayerModel {
 
     func setProfile(_ p: Profile) {
         guard p != profile else { return }
+        if p == .soundCanvas { previousProfile = profile }
+        if flashText == Self.starting { flashUntil = .distantPast }
         profile = p
-        UserDefaults.standard.set(p.rawValue, forKey: "profile")
+        warmCanvas()
+        if savesSettings { UserDefaults.standard.set(p.rawValue, forKey: "profile") }
         reloadKeepingPosition()
     }
 
@@ -389,7 +480,7 @@ final class PlayerModel {
     private func reloadKeepingPosition() {
         guard midi != nil else { return }
         let pos = position
-        let next: State = state == .playing ? .playing : (pos > 0.05 ? .paused : .stopped)
+        let next: State = state == .playing ? .playing : (state == .paused || pos > 0.05 ? .paused : .stopped)
         rebuild(at: pos, then: next, keepingAudio: true)
     }
 
