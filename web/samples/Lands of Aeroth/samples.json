@@ -4,6 +4,8 @@
     "Fell in a Wishing Well.MID": { "hardware": "95", "speakers": false, "mapper": "auto" },
     "Ravaged Homelands.MID": { "hardware": "98", "speakers": false, "mapper": "auto" },
     "Crysanthem.MID": { "hardware": "98", "speakers": false, "mapper": "auto" },
-    "Vascular Reactor.MID": { "hardware": "98", "speakers": false, "mapper": "auto" }
+    "Vascular Reactor.MID": { "hardware": "98", "speakers": false, "mapper": "auto" },
+    "Final Showdown.MID": { "hardware": "95", "speakers": false, "mapper": "auto" },
+    "Tongue my Nimbus.MID": { "hardware": "95", "speakers": false, "mapper": "auto" }
   }
 }
