@@ -48,7 +48,23 @@ enum CanvasChecks {
             let data = try Data(contentsOf: directory.appendingPathComponent(name + ".mid"))
             return try CanvasScore(MIDIFile(data: data), mapper: .all)
         }
+        // Exercise the same install and replacement code as the file picker
+        // without modifying the test user's Application Support directory.
+        guard let source = SoundCanvasROMs.folder else { throw EngineError.failed(SoundCanvasROMs.missingMessage) }
+        let installed = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: installed) }
+        try SoundCanvasROMs.adopt([URL(fileURLWithPath: source)], into: installed)
+        let installedFiles = try FileManager.default.contentsOfDirectory(at: installed, includingPropertiesForKeys: nil)
+        try check(installedFiles.count == 5, "ROM staging")
+        try SoundCanvasROMs.adopt(installedFiles, into: installed)
+        SoundCanvasROMs.override = installed.path
         let gs = try score("gs/setup")
+        let setup = gs.chase(before: gs.events.count).map(\.bytes)
+        try check(setup.starts(with: [
+            CanvasScore.reset,
+            [0xf0,0x41,0x10,0x42,0x12,0x40,0x10,0x19,0x3c,0x5b,0xf7],
+            [0xb0,7,100],
+        ]), "part volume and CC7 order")
         let scale = try score("scale")
         let snare = try score("snare")
         let reference = try samples(CanvasRenderer(score: gs, device: CanvasDevice()), block: 128)

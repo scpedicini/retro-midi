@@ -8,9 +8,13 @@ final class CanvasSession {
     private let condition = NSCondition()
     private var cancelled = false
     private var ended = false
-    private let capacity = 2048
-    private var left = [Float](repeating: 0, count: 2048)
-    private var right = [Float](repeating: 0, count: 2048)
+    // Only 23 ms of audio is required to begin. Once running, build up
+    // a larger reserve for firmware work and scheduling stalls. The queue
+    // is discarded on seek, and never contributes to reported position.
+    private static let capacity = 44100
+    private static let startup = 1024
+    private var left = [Float](repeating: 0, count: CanvasSession.capacity)
+    private var right = [Float](repeating: 0, count: CanvasSession.capacity)
     private var head = 0, count = 0
     private(set) var consumed = 0
     private var gaps = 0
@@ -48,20 +52,29 @@ final class CanvasSession {
                 ended = true
                 return
             }
-            while !cancelled && capacity - count < n { condition.wait() }
+            while !cancelled && Self.capacity - count < n { condition.wait() }
             if cancelled { return }
             for i in 0..<n {
-                let index = (head + count + i) % capacity
+                let index = (head + count + i) % Self.capacity
                 left[index] = l[i]
                 right[index] = r[i]
             }
             count += n
+            if n < l.count {
+                ended = true
+                return
+            }
         }
     }
 
     func read(_ l: UnsafeMutablePointer<Float>, _ r: UnsafeMutablePointer<Float>, frames: Int) -> Int {
         condition.lock()
         defer { condition.unlock() }
+        if consumed == 0 && !ended && count < max(Self.startup, min(frames, Self.capacity)) {
+            l.update(repeating: 0, count: frames)
+            r.update(repeating: 0, count: frames)
+            return frames
+        }
         let n = min(count, frames)
         for i in 0..<n {
             l[i] = left[head]
@@ -69,7 +82,7 @@ final class CanvasSession {
             if delay == nil && max(abs(l[i]), abs(r[i])) > 0.001 {
                 delay = ProcessInfo.processInfo.systemUptime - requested + Double(i) / 44100
             }
-            head = (head + 1) % capacity
+            head = (head + 1) % Self.capacity
         }
         count -= n
         consumed += n
@@ -145,14 +158,30 @@ final class SoundCanvasService {
 final class SoundCanvasEngine: SynthEngine {
     let score: CanvasScore
     private(set) var session: CanvasSession?
+    private var activity: NSObjectProtocol?
     private var playing = false
     private var target = 0
     init(score: CanvasScore) { self.score = score }
-    deinit { session?.cancel() }
+    deinit {
+        session?.cancel()
+        if let activity { ProcessInfo.processInfo.endActivity(activity) }
+    }
     var duration: Double { Double(score.end) / 44100 }
     var position: Double { min(duration, Double(target + (session?.consumed ?? 0)) / 44100) }
 
     func setPlaying(_ value: Bool) {
+        // The producer sleeps whenever the queue fills. Avoid background
+        // throttling during playback, and release the activity on Pause.
+        if value != playing {
+            let process = ProcessInfo.processInfo
+            if value {
+                activity = process.beginActivity(options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical],
+                                                 reason: "Rendering Roland Sound Canvas audio")
+            } else if let activity {
+                process.endActivity(activity)
+                self.activity = nil
+            }
+        }
         playing = value
         if value && session == nil {
             let request = CanvasSession(score, start: target)

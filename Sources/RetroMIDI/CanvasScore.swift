@@ -81,6 +81,12 @@ struct CanvasScore {
                 guard seen.insert(Int(b[0])).inserted else { continue }
             case 0xb0 where [1, 7, 10, 11, 64, 91, 93].contains(b[1]):
                 guard seen.insert(Int(b[0]) * 256 + Int(b[1])).inserted else { continue }
+            case 0xf0:
+                // A standalone escape can also contain raw note events.
+                if b[0] == 0xf7 && b.count > 1 && (0x80...0x9f).contains(b[1]) && b.count == 4 {
+                    continue
+                }
+                seen.removeAll(keepingCapacity: true)
             default: seen.removeAll(keepingCapacity: true)
             }
             kept.append(event)

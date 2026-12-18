@@ -48,11 +48,12 @@ enum SoundCanvasROMs {
         guard let folder else { throw EngineError.failed(missingMessage) }
         let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try adopt([URL(fileURLWithPath: folder)], into: path)
-        session = path
-        atexit { if let dir = SoundCanvasROMs.session { try? FileManager.default.removeItem(at: dir) } }
         guard emu88_set_rom_path(path.path) == EMU88_RC_OK else {
+            try? FileManager.default.removeItem(at: path)
             throw EngineError.failed("Could not set the Sound Canvas ROM path")
         }
+        session = path
+        atexit { if let dir = SoundCanvasROMs.session { try? FileManager.default.removeItem(at: dir) } }
     }
 
     /// The folder holding all five files, or nil. Checks names and sizes only: the contents were

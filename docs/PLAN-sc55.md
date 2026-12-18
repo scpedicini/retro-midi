@@ -3,13 +3,23 @@
 18 December 2026 · branch `sc55`
 
 A fourth hardware choice, **Roland Sound Canvas**, played by an emulation of a real SC-55 (firmware 1.21) running
-Roland's original ROMs. Mac first, then the web.
+Roland's original ROMs. The web version depends on passing the browser performance tests.
 
-**Status:** Three reviews complete. The [review summaries](#changes-from-review-1) record the findings and design changes.
+**Status:** Mac implementation complete. The [web spike](#w0-results--18-december-2026) failed the delivery gate. The [review summaries](#changes-from-review-1) record the findings and design changes.
 Implementation approved. The deterministic Mac build booted in 0.61 s and rendered at 6.9× real time.
 The one-second fallback pre-roll took 152–166 ms with an opening-rest peak below 0.00044.
-During concurrent compilation it took 306 ms. ROM replacement uses a validated, immutable snapshot per
+Under heavy concurrent load the fallback took up to 458 ms. ROM replacement uses a validated, immutable snapshot per
 process because every accepted installation has identical contents.
+
+The final signed app completed 600 seconds of muted Core Audio playback with zero underruns and
+zero late callbacks. First audio after boot took 19 ms, restart took 104 ms, and both concurrent
+WAV exports matched the isolated export. The longest callback interval was 11.87 ms and the
+longest render including lock acquisition took 52 µs.
+
+The fixed gain is **1.5×**. The ten bundled songs, five fixtures and a 16-channel loud brass stress
+case had zero clipped samples, both directly and through the speaker filter. Highest peaks were
+0.778 direct and 0.525 through speakers. The scale at unity measured 0.0269 RMS versus 0.0559
+in Windows 95 over its first two seconds. The 1.5× setting brings them closer while retaining headroom.
 
 ## What the user decided
 
@@ -62,8 +72,7 @@ process because every accepted installation has identical contents.
 - **Speed:** sfumato (`docs/research/score-workstation/audio-engine-phase0.md` §7, gearmulator's Release build:
   `-Ofast -flto`) measured about 8% of one core live, 5.8-15.5× real time offline, boot 0.66-0.79 s. A spike here
   measured 15.2× and a 0.32 s boot, but it too turned out to be built with `-Ofast -flto` (gearmulator's CMake turns an
-  empty build type into Release). **The deterministic build this plan wants (no fast math, no LTO) has not been
-  measured yet;** phase 1 does, first.
+  empty build type into Release). Phase 1 measured the deterministic build at 6.9× under load, above the 5× target.
 - **Where RetroMIDI stands:** `SynthEngine` (`Engines.swift`) is the engine protocol: `render`, `seek`, `position`,
   `duration`; `render` returning 0 means the song is over. A new engine is built for every song, hardware switch,
   mapper change and stop (`PlayerModel.rebuild`) and renders inside the Core Audio callback under `AudioOut`'s lock.
@@ -119,8 +128,10 @@ All live use of the emulator goes through one long-lived object, `SoundCanvasSer
   different threads, and measures the memory of two: the board keeps its three wave ROMs and copies them into the
   chip, so about 12 MiB of wave data for live and spare before any export).
 - **Sessions.** Whatever plays (a song from a position) is a session with a generation number. The service renders the
-  session ahead into a bounded queue of PCM blocks tagged with that generation: about 4 callback buffers (2048 frames,
-  46 ms at 44.1 kHz; tuned in phase 2) ahead of what has been played, so the callback always finds a block ready. When
+  session ahead into a bounded queue of PCM blocks tagged with that generation: up to 44,100 frames
+  (one second of stereo audio, about 345 KiB). Playback starts with 1,024 frames ready. The 2,048- and
+  8,192-frame queues both ran dry under load. A latency-critical activity lasts from Play until Pause
+  or renderer replacement. When
   a session's song ends, the service puts an end marker after its last block.
 - **Requests are merged.** The service acts only on the newest request; a request superseded before it started (a
   held arrow key, a quick switch back) is dropped without using a device.
@@ -326,7 +337,7 @@ Two more workers rendered in parallel to simulate offline jobs. Safari 26.6.1 fi
 at 2.76 s and Firefox at 28.26 s. With a Windows 95 render scanning the peak of Final Showdown
 and a separate full-speed SC-55 render, Safari starved at 31.11 s and Firefox at 0.23 s.
 These are first failures under load, not isolated throughput measurements. The test stopped
-on starvation. Browser PCM parity and full export integration remain unverified.
+on starvation. Chrome ran for 600 seconds without a gap. Browser PCM parity and full export integration remain unverified.
 
 ### W1: the ROMs on the web
 
@@ -383,11 +394,10 @@ Each phase ends with a review and a commit on `sc55`. After two follow-ups, furt
    shared snapshot fixtures, About box, README, `DEVELOPMENT.md`, the release workflow's ROM tests and no-ROM checks,
    the deploy's ROM source check and no-ROM check. The web's controls appear only here, when its engine exists.
    *Done when* a fresh user account can locate the zip and play on the Mac, a fresh browser profile gets the ROMs
-   from `ROLAND_SOURCE` and plays, and the release build passes on GitHub with the Sound Canvas tested.
+   from `ROLAND_SOURCE` and plays if W0 passes. Release verification runs locally at the owner’s request.
 
 ## Risks and open questions
 
-- **The deterministic build's speed** is unknown; phase 1 measures it first, and the plan changes if it is too slow.
 - **Two devices** (live and spare) double the emulator's memory and add a boot in the background after every restart.
   If that costs too much, the spare is kept only for new songs and seeks fall back to the in-place reset.
 - **The in-place fallback might miss its 250 ms budget** (queued MIDI it cannot drop, effects that ring long). Then the
@@ -397,7 +407,7 @@ Each phase ends with a review and a commit on `sc55`. After two follow-ups, furt
 - **A long SysEx list in the chase** (bulk dumps) could take seconds at MIDI speed; the GS fixture and any real GS songs
   show how common that is.
 - **Dense songs saturate inside the device:** authentic, but possibly harsh. A listening check.
-- **The web might not be fast enough;** W0 decides that before the shared window changes.
+- **Web audio delivery** failed the W0 gate. See the browser results above.
 
 ## Changes from review 1
 

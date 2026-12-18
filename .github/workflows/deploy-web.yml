@@ -146,6 +146,7 @@ jobs:
       - name: Check the build
         run: |
           set -euo pipefail
+          python3 scripts/check-no-roms.py "$BUILD_DIR"
           test -f "$BUILD_DIR/index.html" || { echo "::error::$BUILD_DIR/index.html is missing"; exit 1; }
           # Every /assets/ file that the page or any script references must be in the bundle: the
           # page names the entry script, which names the worker, the audio worklet and the engines.

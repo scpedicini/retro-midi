@@ -14,13 +14,13 @@ final class CanvasDevice {
     init() throws {
         try SoundCanvasROMs.prepare()
         guard let context = emu88_create_context() else { throw EngineError.failed("Cannot create Sound Canvas") }
-        handle = context
-        emu88_set_stereo_output_samplerate(handle, Double(CanvasScore.rate))
-        guard emu88_select_device(handle, Int32(EMU88_DEVICE_SC55)) == EMU88_RC_OK,
-              emu88_open_synth(handle) == EMU88_RC_OK else {
+        emu88_set_stereo_output_samplerate(context, Double(CanvasScore.rate))
+        guard emu88_select_device(context, Int32(EMU88_DEVICE_SC55)) == EMU88_RC_OK,
+              emu88_open_synth(context) == EMU88_RC_OK else {
             emu88_free_context(context)
             throw EngineError.failed("Sound Canvas failed to boot")
         }
+        handle = context
         // Discard the resampler's initial zero padding before the DC blocker
         // sees the settled DAC offset. Paid once during boot.
         emu88_render_float(handle, &pcm, UInt32(Self.block))

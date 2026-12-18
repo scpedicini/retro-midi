@@ -58,10 +58,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             it("Export WAV...", #selector(PixelView.exportWAV(_:)), "e"),
             .separator(),
             it("Locate GM.SF2...", #selector(PixelView.locateSoundFont(_:))),
+            it("Locate Sound Canvas ROMs...", #selector(PixelView.locateCanvas(_:))),
             .separator(),
             it("Close", #selector(NSApplication.terminate(_:)), "w"),
         ])
-        sub("Synth", Profile.allCases.prefix(3).map { p in
+        sub("Synth", Profile.allCases.map { p in
             it(p.radioLabel, #selector(PixelView.selectProfile(_:)), "\(p.rawValue + 1)", tag: p.rawValue)
         } + [
             .separator(),
@@ -118,6 +119,10 @@ func usage() -> Never {
               [--mapper MODE] [--speakers] [--version-line TEXT] [in.mid]   draw the window to a PNG
     RetroMIDI --glyph-atlas out.txt             write the bitmap font, drawn from Geneva
     RetroMIDI --info in.mid                     show channel usage and mapper choices
+    RetroMIDI --check-roms folder-or-zip
+    RetroMIDI --test-sequencer
+    RetroMIDI --test-sc tests/fixtures [--roms folder]
+    RetroMIDI --selftest in.mid --sc [--seconds N] [--roms folder]
     RetroMIDI --level in.mid                    compare the sliced level measurement with one pass
     """)
     exit(2)
@@ -138,7 +143,11 @@ func runCLI(_ args: [String]) -> Never {
     }
     do {
         SoundCanvasROMs.override = take("--roms") ?? ProcessInfo.processInfo.environment["RETROMIDI_SC55_ROMS"]
-        if flag("--measure-sc") {
+        if let source = take("--check-roms") {
+            SoundCanvasROMs.override = source
+            try SoundCanvasROMs.prepare()
+            print("Sound Canvas ROMs verified")
+        } else if flag("--measure-sc") {
             try CanvasChecks.measure(a)
         } else if flag("--test-sequencer") {
             try CanvasChecks.sequencer()

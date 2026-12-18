@@ -43,7 +43,33 @@ jobs:
       - name: Build and package
         env:
           RETROMIDI_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '0.0.0' }}
-        run: ./build.sh --release
+        run: time ./build.sh --release
+
+      - name: Check packaged files
+        run: python3 scripts/check-no-roms.py build/RetroMIDI.app
+
+      - name: Prepare Sound Canvas tests
+        env:
+          ROLAND_SOURCE: ${{ secrets.ROLAND_SOURCE }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$ROLAND_SOURCE" ]]; then
+            echo "No Sound Canvas source configured"
+            exit 0
+          fi
+          archive="$RUNNER_TEMP/roland.zip"
+          while IFS= read -r url; do
+            [[ -n "$url" ]] || continue
+            echo "::add-mask::$url"
+            if curl --proto '=https' --fail --silent --location --max-time 60 "$url" -o "$archive" &&
+                build/RetroMIDI.app/Contents/MacOS/RetroMIDI --check-roms "$archive"; then
+              echo "RETROMIDI_SC55_ROMS=$archive" >> "$GITHUB_ENV"
+              exit 0
+            fi
+          done < <(printf '%s\n' "$ROLAND_SOURCE" | tr -d '\r')
+          echo "::error::No source provided all five valid Sound Canvas ROMs"
+          exit 1
 
       - name: Smoke test
         run: tests/smoke.sh

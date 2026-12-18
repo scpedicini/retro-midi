@@ -11,7 +11,7 @@ Needs macOS 14 or later. Tested on Apple Silicon with Swift 6.2.3 (through swift
 tests/smoke.sh          # quick checks on the built app
 ```
 
-The first build takes about a minute. `build.sh` checks for the tools it needs, downloads libADLMIDI and FluidSynth at pinned versions into `ThirdParty/`, builds both as static libraries, builds the app, copies the license texts into it and signs it ad hoc. The app links nothing outside macOS, so the same build runs on any Apple Silicon Mac with macOS 14 or later. If you move the folder, delete `.build/`, `build/`, `ThirdParty/libADLMIDI/build/` and `ThirdParty/fluidsynth/build/` and build again.
+`build.sh` checks for the tools it needs, downloads libADLMIDI, FluidSynth and gearmulator at pinned versions into `ThirdParty/`, builds them as static libraries, builds the app, copies the license texts into it and signs it ad hoc. The app links nothing outside macOS, so the same build runs on any Apple Silicon Mac with macOS 14 or later. If you move the folder, delete `.build/`, `build/`, `ThirdParty/libADLMIDI/build/`, `ThirdParty/fluidsynth/build/` and `ThirdParty/gearmulator/build-mac/` and build again.
 
 Quit RetroMIDI before rebuilding, because the build replaces the app it's running from.
 
@@ -19,11 +19,22 @@ The version comes from git: a `vX.Y.Z` tag on the current commit, or `0.0.0` oth
 
 `tests/smoke.sh` checks that the app links only macOS's own libraries, that its signature verifies, that it draws its window, and that both FM modes render sound from `tests/fixtures/scale.mid`.
 
+Set `RETROMIDI_SC55_ROMS` to a folder or ZIP containing the v1.21 ROM set to enable the
+Sound Canvas smoke checks. The CLI also accepts `--roms`. The app keeps its adopted copy in
+`~/Library/Application Support/RetroMIDI/sc55`. All five SHA-256 digests are checked before
+the process opens its private ROM directory. A replacement has identical verified contents.
+Release CI reads HTTPS sources from `ROLAND_SOURCE`, one per line. A configured list must yield
+a complete set. Both workflows run `scripts/check-no-roms.py` against the unpacked product.
+
 ## How the sound is made
 
 - Windows 3.1 uses libADLMIDI bank 77 (from `MSADLIB.DRV`), the MS AdLib volume model and MAME OPL2 emulation. YMFM OPL2 is the fallback.
 - Windows 95: libADLMIDI bank 58 (The Fat Man's Win9x set), the Win9x volume model, Nuked OPL3 emulation.
 - Windows 98: FluidSynth with `gm.sf2` and linear interpolation.
+- Roland Sound Canvas (Mac) runs the SC-55 v1.21 firmware in 88emu. A serial producer fills a
+  44,100-frame queue. Playback begins after 1,024 frames are ready. Each song or seek gets its own queue. A second device boots in the background.
+  Rapid restarts reuse the current device after reset and silent pre-roll. Each export boots a private
+  device. Fixed gain is 1.5× after a 5 Hz DC blocker. See [the plan](PLAN-sc55.md) for measurements.
 
 The Mac and web builds share the FM setup in `Sources/CEngines/fm.h`. A single OPL2 in rhythm mode has six melodic voices. Windows 3.1 mode runs four emulated chips for 24 melodic voices, keeping all percussion on the first chip so closed hi-hats cut off open ones and toms retune the same rhythm section. The default MS AdLib allocation reuses released voices for the same instrument. Forcing OffDelay lets old bass notes build up during fast runs in Canyon. A 12 kHz low-pass filter models the card output even when the optional speaker effect is off.
 
@@ -34,11 +45,15 @@ The Mac smoke test checks both hits in `tests/fixtures/snare.mid` for the unwant
 ## Command line
 
 ```sh
-RetroMIDI --render 31|95|98 [--speakers] [--mapper auto|base|extended|all] [--sf2 gm.sf2] in.mid out.wav
+RetroMIDI --render 31|95|98|sc [--speakers] [--mapper auto|base|extended|all] [--sf2 gm.sf2] [--roms folder] in.mid out.wav
+RetroMIDI --test-sequencer
+RetroMIDI --test-sc tests/fixtures --roms folder
+RetroMIDI --measure-sc --roms folder in.mid
+RetroMIDI --selftest tests/fixtures/scale.mid --sc --seconds 600 --roms folder
 RetroMIDI --info in.mid         # channel usage and what Auto would pick
 RetroMIDI --level in.mid        # the level measurement, sliced vs. one pass, with timings
 RetroMIDI --selftest in.mid     # drives live playback with the output muted
-RetroMIDI --snapshot out.png [--menu N[:item] | --about] [--scale N] [--profile 31|95|98] [--mapper MODE] [--speakers] [in.mid]
+RetroMIDI --snapshot out.png [--menu N[:item] | --about] [--scale N] [--profile 31|95|98|sc] [--mapper MODE] [--speakers] [in.mid]
 RetroMIDI --glyph-atlas out.txt # the bitmap font, drawn from Geneva (assets/glyphs.txt came from this)
 ```
 
@@ -98,9 +113,9 @@ entries already there). With `RETROMIDI_SF2=/path/to/gm.sf2` the
 tests also check Windows 98. To compare a real song with a Mac render, use
 `node engines/parity.mjs 31 in.mid mac.wav [gm.sf2]` with `RetroMIDI --render 31 --mapper all in.mid mac.wav`.
 
-The pixel tests compare the web window with the Mac app's drawing of the states in
-`tests/fixtures/snapshots/cases.json`. After changing how the window looks, run `tests/make-snapshots.sh`
-and commit the PNGs. The browser tests cover the extra web File menu items separately.
+The web pixel tests use the original three-mode baseline in
+`tests/fixtures/snapshots/cases.json`. After changing the Mac window, run `tests/make-snapshots.sh`
+and commit the PNGs in `tests/fixtures/mac-snapshots/`. The browser tests cover the extra web File menu items separately.
 Text is drawn from `assets/glyphs.txt` on both platforms; edit it (or regenerate it
 with `--glyph-atlas`, which draws from Geneva) to change a character.
 
