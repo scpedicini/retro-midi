@@ -36,6 +36,7 @@ export interface Host {
   readonly webFileItems: MenuEntry[];
   exportWAV(): void;
   locateSoundFont(): void;
+  locateCanvas(): void;
   showAbout(): void;
   chooseProfile(p: Profile): void;
   readonly active: boolean; // false while a dialog is in front
@@ -52,8 +53,8 @@ export interface Key {
 
 const MENU_TITLES = ['&File', '&Synth', '&Mapper', '&Help'];
 
-/** Layout coordinates are 320x257; the bitmap drops the outer 4px, leaving a 1px black edge. */
-export const LAYOUT_W = 320, LAYOUT_H = 257, INSET = 4;
+/** Layout coordinates are 320x273; the bitmap drops the outer 4px, leaving a 1px black edge. */
+export const LAYOUT_W = 320, LAYOUT_H = 273, INSET = 4;
 export const W = LAYOUT_W - 2 * INSET, H = LAYOUT_H - 2 * INSET;
 export const MIDI_EXTENSIONS = ['mid', 'midi', 'rmi', 'kar', 'smf'];
 
@@ -228,7 +229,7 @@ export class PixelView {
   }
 
   private drawHardwareGroup() {
-    const c = this.canvas, top = 171, bottom = 229, gx0 = 13, gx1 = LAYOUT_W - 14;
+    const c = this.canvas, top = 171, bottom = 245, gx0 = 13, gx1 = LAYOUT_W - 14;
     c.hline(gx0, gx1, top, Pal.black);
     c.hline(gx0, gx1, bottom, Pal.black);
     c.vline(gx0, top, bottom, Pal.black);
@@ -245,7 +246,7 @@ export class PixelView {
   }
 
   private drawStatusBar() {
-    const c = this.canvas, y = 236;
+    const c = this.canvas, y = 252;
     c.hline(5, LAYOUT_W - 6, y, Pal.black);
     c.text(fit(c, this.host.notice ?? this.statusLine, LAYOUT_W - 20), 10, y + 3, Pal.black);
   }
@@ -256,7 +257,7 @@ export class PixelView {
   private get hint(): string {
     switch (this.model.state) {
       case 'empty': return 'Drag a MIDI file onto this window, or File > Open.';
-      case 'playing': return 'Playing.  Space = pause, 1/2/3 = hardware, S = speakers';
+      case 'playing': return 'Playing.  Space = pause, 1/2/3/4 = hardware, S = speakers';
       case 'paused': return 'Paused.  Space = play';
       case 'stopped': return 'Stopped.  Space = play';
     }
@@ -301,12 +302,13 @@ export class PixelView {
           { title: '&Export WAV...', enabled: m.midi !== null, action: () => host.exportWAV() },
           SEPARATOR,
           { title: '&Locate GM.SF2...', action: () => host.locateSoundFont() },
+          { title: 'Locate Sound Canvas &ROMs...', action: () => host.locateCanvas() },
           SEPARATOR,
           { title: 'E&xit', action: () => host.minimize() },
         ];
       case 1: {
         const titles = ['Windows &3.1 - Sound Blaster (OPL2 FM)', 'Windows &95 - Sound Blaster 16 (OPL3 FM)',
-          'Windows 98/&XP - GS Wavetable SW Synth'];
+          'Windows 98/&XP - GS Wavetable SW Synth', 'Roland Sound Canvas'];
         return [
           ...PROFILES.map(p => ({ title: titles[p], checked: m.profile === p, action: () => host.chooseProfile(p) })),
           SEPARATOR,
@@ -568,6 +570,7 @@ export class PixelView {
       case '1': this.host.chooseProfile(Profile.Win31); return true;
       case '2': this.host.chooseProfile(Profile.Win95); return true;
       case '3': this.host.chooseProfile(Profile.Win98); return true;
+      case '4': this.host.chooseProfile(Profile.SoundCanvas); return true;
       case 's': m.setCheapSpeakers(!m.cheapSpeakers); return true;
       case 'left': m.seek(m.position - 5); return true;
       case 'right': m.seek(m.position + 5); return true;

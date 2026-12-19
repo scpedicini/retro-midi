@@ -2,13 +2,17 @@
 // message; position and duration come back every ~23 ms. Until the worklet has applied the latest
 // command, the values that command implies are reported instead.
 import type { MapperMode } from '../core/midi';
-import type { Profile } from '../core/profile';
+import type { CanvasService } from './canvas-service';
+import { Profile } from '../core/profile';
 import type { FromWorklet, ToWorklet } from './protocol';
 import workletUrl from './worklet?worker&url';
 
 export const SAMPLE_RATE = 44100;
 
 export class AudioOut {
+  canvas?: CanvasService;
+  onStreamError?: (message: string) => void;
+  get underruns() { return this.status?.underruns ?? 0; }
   readonly ctx: AudioContext;
   private node: AudioWorkletNode | null = null;
   private ready: Promise<void>;
@@ -49,6 +53,8 @@ export class AudioOut {
     if (m.type === 'status') {
       this.status = m;
       if (this.expected && m.seq >= this.expected.seq) this.expected = null;
+    } else if (m.type === 'streamError') {
+      if (m.gen === this.gen) this.onStreamError?.(m.message);
     } else if (m.type === 'finished') {
       if (m.gen === this.gen) this.finished = true;
     } else if (m.type === 'loaded') {
@@ -84,7 +90,9 @@ export class AudioOut {
     this.expected = { seq, position, duration, hasRenderer: true };
     this.lastLoad = { seq, file, mapper, profile };
     const result = new Promise<string | null>(resolve => this.loadErrors.set(seq, resolve));
-    this.send({ type: 'load', seq, file, profile, mapper, gain, position, playing, seekLimit });
+    const stream = profile === Profile.SoundCanvas ? this.canvas!.connect(file, mapper, position) : undefined;
+    this.send({ type: 'load', seq, file, profile, mapper, gain, position, duration, stream, playing, seekLimit },
+      stream ? [stream] : []);
     return result;
   }
 
@@ -131,7 +139,9 @@ export class AudioOut {
     this.gen = seq;
     this.finished = false;
     this.expected = { seq, position: seconds, duration: this.duration, hasRenderer: true };
-    this.send({ type: 'seek', seq, seconds, resume });
+    const load = this.lastLoad;
+    const stream = load?.profile === Profile.SoundCanvas ? this.canvas!.connect(load.file, load.mapper, seconds) : undefined;
+    this.send({ type: 'seek', seq, seconds, resume, stream }, stream ? [stream] : []);
   }
 
   takeFinished(): boolean {

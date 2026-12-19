@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import http from 'node:http';
@@ -94,6 +95,13 @@ function soundFontSources(hash: string | null, localDev: boolean): string[] {
 export default defineConfig(({ command, mode }) => ({
   plugins: process.env.SSL ? [basicSsl(), frontDoor()] : [],
   define: {
+    __SC55_HASHES__: JSON.stringify(Object.fromEntries(Array.from(
+      readFileSync(resolve(import.meta.dirname, '../Sources/RetroMIDI/SoundCanvasROMs.swift'), 'utf8')
+        .matchAll(/ROM\(name: "([^"]+)",\s*size: [\d_]+,\s*sha256: "([a-f0-9]{64})"/g),
+      match => [match[2], match[1]]))),
+    __ROLAND_SOURCES__: JSON.stringify((process.env.ROLAND_SOURCE ??
+      (command === 'serve' && mode === 'development' ? loadEnv(mode, import.meta.dirname, 'ROLAND_SOURCE').ROLAND_SOURCE : '') ?? '')
+      .split(/[\r\n]+/).map(line => line.trim()).filter(line => /^(https:\/\/|\/(?!\/))\S+/.test(line))),
     __APP_VERSION__: JSON.stringify(versionLine()),
     __SOUND_FONT_SOURCES__: JSON.stringify(soundFontSources(soundFontHash(), command === 'serve' && mode === 'development')),
     __SOUND_FONT_SHA256__: JSON.stringify(soundFontHash()),

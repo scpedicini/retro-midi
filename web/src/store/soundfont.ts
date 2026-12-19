@@ -27,7 +27,7 @@ function open(): Promise<IDBDatabase> {
   });
 }
 
-async function run<T>(mode: IDBTransactionMode, body: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+export async function filesTransaction<T>(mode: IDBTransactionMode, body: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
   const db = await open();
   try {
     return await new Promise<T>((resolve, reject) => {
@@ -49,7 +49,7 @@ export async function sha256Hex(bytes: Uint8Array, length = 64): Promise<string>
 
 export async function loadSoundFont(): Promise<SoundFont | null> {
   try {
-    const v = await run('readonly', s => s.get(KEY) as IDBRequest<SoundFont | undefined>);
+    const v = await filesTransaction('readonly', s => s.get(KEY) as IDBRequest<SoundFont | undefined>);
     return v && v.bytes instanceof Uint8Array ? v : null;
   } catch {
     return null; // no IndexedDB (some private modes): the font is just not remembered
@@ -140,6 +140,16 @@ const GUESSED_SIZE = 3_300_000; // for a source that doesn't say its size (gm.sf
 export function downloadSoundFont(progress: (received: number, total: number | null) => void,
   sources: readonly string[] = SOUND_FONT_SOURCES, hash: string | null = SOUND_FONT_SHA256,
   timing: Partial<Timing> = {}, signal?: AbortSignal): Promise<Uint8Array> {
+  return downloadVerified(progress, sources, async bytes => {
+    if (await sha256Hex(bytes) !== hash) throw new Error("the file wasn't the right GM.SF2");
+    return bytes;
+  }, timing, signal);
+}
+
+/** Race slow mirrors, but only accept a response after verifying its contents. */
+export function downloadVerified<T>(progress: (received: number, total: number | null) => void,
+  sources: readonly string[], verify: (bytes: Uint8Array) => Promise<T>,
+  timing: Partial<Timing> = {}, signal?: AbortSignal): Promise<T> {
   const t = { ...TIMING, ...timing };
   return new Promise((resolve, reject) => {
     /** `mark`: bytes it had when the current trial began (and when). */
@@ -188,10 +198,10 @@ export function downloadSoundFont(progress: (received: number, total: number | n
       }, t.stallMs, a.ctrl.signal)
         .then(async bytes => {
           if (settled || a.dropped) return;
-          if (await sha256Hex(bytes) !== hash) throw new Error("the file wasn't the right GM.SF2"); // never unchecked
+          const verified = await verify(bytes);
           if (settled || a.dropped) return;
           settle();
-          resolve(bytes);
+          resolve(verified);
         })
         .catch(e => {
           if (settled || a.dropped) return;

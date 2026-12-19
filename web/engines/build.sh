@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Compiles libADLMIDI and FluidSynth (the same pinned commits as the Mac app, see
-# scripts/fetch-deps.sh) plus shim.c into web/engines/dist/engines.{mjs,wasm}, using Emscripten in
+# Compiles libADLMIDI, FluidSynth and 88emu (the same pinned commits as the Mac app, see
+# scripts/fetch-deps.sh) plus shim.c into web/engines/dist/, using Emscripten in
 # Docker. Needs git and Docker; runs on macOS and Linux.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -67,4 +67,8 @@ emrun emcc -O3 $CFLAGS -ffp-contract=off web/engines/shim.c Sources/CSpeakers/sp
     -sEXPORTED_RUNTIME_METHODS=FS,HEAPU8,HEAPF32,UTF8ToString,stringToNewUTF8 \
     -o $OUT/engines.mjs
 cp web/engines/engines.d.mts $OUT/engines.d.mts
+emrun bash web/engines/sc55.sh
+GM=ThirdParty/gearmulator
+LIC=$OUT/licenses
+source scripts/engine-licenses.sh
 ls -l $OUT

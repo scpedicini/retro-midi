@@ -98,6 +98,7 @@ export class App implements Host {
   private lastDown = { t: 0, x: -99, y: -99, target: '' };
   private lastSignature = '';
   private openInput = fileInput(MIDI_EXTENSIONS);
+  private romInput = fileInput([]);
   private fontInput = fileInput(SOUND_FONT_EXTENSIONS);
   private dragDepth = 0;
   private openSeq = 0;
@@ -119,7 +120,7 @@ export class App implements Host {
     s.className = 'screen';
     s.tabIndex = 0;
     s.setAttribute('role', 'application');
-    s.setAttribute('aria-label', 'RetroMIDI, a MIDI player. Space plays and pauses, Control+period stops, 1, 2 and 3 '
+    s.setAttribute('aria-label', 'RetroMIDI, a MIDI player. Space plays and pauses, Control+period stops, 1, 2, 3 and 4 '
       + 'pick the hardware, S toggles the speakers, the arrow keys skip 5 seconds, Control+O opens a file, '
       + 'and F10 or Alt with a menu\'s first letter opens the menus.');
     this.status.className = 'status';
@@ -132,6 +133,21 @@ export class App implements Host {
     this.bindKeys();
     this.bindDrop();
     this.openInput.addEventListener('change', () => this.pickedFile(this.openInput));
+    this.romInput.multiple = true;
+    this.romInput.addEventListener('change', async () => {
+      const files = Array.from(this.romInput.files ?? []);
+      this.romInput.value = '';
+      if (!files.length) return;
+      model.flash('Checking Sound Canvas ROMs...', 120);
+      try {
+        await model.adoptROMs(await Promise.all(files.map(async f => new Uint8Array(await f.arrayBuffer()))));
+      } catch (error) {
+        model.flash('Sound Canvas ROM import failed');
+        this.askForROMs(error instanceof Error ? error.message : String(error));
+      }
+    });
+    model.onROMError = message => this.askForROMs(message);
+    if (model.profile === Profile.SoundCanvas) model.warmCanvas();
     this.fontInput.addEventListener('change', () => this.pickedFile(this.fontInput));
     window.addEventListener('blur', () => { this.cancelPointer(); this.redraw(); });
     // Browsers keep audio suspended until the page gets a click, tap or key. Which event counts
@@ -193,6 +209,18 @@ export class App implements Host {
       if (fileName && midi) this.showDialog(new FileInfoDialog(fileName, midi), () => {});
     } });
     return items;
+  }
+
+  locateCanvas() {
+    keepStorage();
+    this.romInput.click();
+  }
+
+  private askForROMs(message: string) {
+    const box = new MessageBox('RetroMIDI', 'Roland Sound Canvas', message +
+      ' Choose your SC-55 v1.21 ZIP or select all five ROM files together.',
+      ['&Locate Sound Canvas ROMs...', 'Cancel']);
+    this.showDialog(box, choice => { if (choice === 0) this.locateCanvas(); });
   }
 
   locateSoundFont() { this.fontInput.click(); }

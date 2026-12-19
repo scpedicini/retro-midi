@@ -1,6 +1,6 @@
 #!/bin/zsh
-# Draws the UI states in tests/fixtures/mac-snapshots/cases.json with the Mac app, at 1x, into
-# tests/fixtures/mac-snapshots/<name>.png. The web has its own three-mode baseline.
+# Draws the UI states in tests/fixtures/snapshots/cases.json with the Mac app, at 1x, into
+# tests/fixtures/snapshots/<name>.png. The web tests compare against these same captures.
 # Run after changing how the window looks, and commit the result.
 set -euo pipefail
 cd "${0:A:h}/.."
@@ -10,7 +10,7 @@ tmp=$(mktemp -d); trap 'rm -rf $tmp' EXIT
 python3 -I - $APP $tmp <<'PY'
 import json, os, shutil, subprocess, sys
 app, tmp = sys.argv[1], sys.argv[2]
-d = "tests/fixtures/mac-snapshots"
+d = "tests/fixtures/snapshots"
 spec = json.load(open(f"{d}/cases.json"))
 for c in spec["cases"]:
     args = [app, "--snapshot", f"{d}/{c['name']}.png", "--scale", "1"]

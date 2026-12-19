@@ -1,5 +1,7 @@
 // App state: the loaded file, the chosen hardware, and transport. Port of PlayerModel in
 // Player.swift; the comments there explain the level-measuring choreography.
+import { CanvasService } from './audio/canvas-service';
+import { loadROMs, saveROMs, verifyROMs, type ROMs } from './store/roms';
 import { AudioOut } from './audio/out';
 import { type LevelJob, WorkerPool } from './audio/pool';
 import { songGain } from './core/level';
@@ -52,10 +54,63 @@ export class PlayerModel {
   remembersLevels = true;
 
   constructor(readonly out: AudioOut, readonly pool: WorkerPool) {
-    this.profile = clampEnum(settings.int('profile', Profile.Win31), 2) as Profile;
+    this.profile = clampEnum(settings.int('profile', Profile.Win31), 3) as Profile;
     this.mapper = clampEnum(settings.int('mapper', MapperMode.Auto), 3) as MapperMode;
     this.cheapSpeakers = settings.bool('cheapSpeakers');
     out.setCheapSpeakers(this.cheapSpeakers);
+    out.onStreamError = message => this.failed(this.position, message);
+  }
+
+  private preparing?: Promise<void>;
+  private previous = Profile.Win31;
+  onROMError?: (message: string) => void;
+
+  private booting?: Promise<void>;
+  private hardwareChange = 0;
+
+  private async startCanvas(roms: ROMs) {
+    if (this.out.canvas) return;
+    if (this.booting) return this.booting;
+    const service = new CanvasService(roms);
+    this.booting = service.warm().then(() => { this.out.canvas = service; })
+      .finally(() => { this.booting = undefined; });
+    return this.booting;
+  }
+
+  async adoptROMs(files: Uint8Array[]) {
+    const selection = this.hardwareChange;
+    const roms = await verifyROMs(files);
+    await this.startCanvas(roms);
+    const stored = await saveROMs(roms);
+    if (selection !== this.hardwareChange) return;
+    if (this.profile !== Profile.SoundCanvas) this.setProfile(Profile.SoundCanvas);
+    else this.reloadKeepingPosition();
+    this.flash(stored ? 'Sound Canvas ROMs verified' : 'Using Sound Canvas ROMs for this visit');
+  }
+
+  warmCanvas() {
+    if (this.out.canvas || this.preparing) return;
+    this.flash('Starting the Sound Canvas...', 600);
+    this.preparing = loadROMs((received, total) => {
+      if (this.profile === Profile.SoundCanvas && !this.out.canvas) {
+        this.flash('Loading Sound Canvas ROMs... ' + (total ? percent(received, total) + '%' : ''), 600);
+      }
+    }).then(roms => {
+      if (this.out.canvas) return;
+      return this.startCanvas(roms).then(() => {
+        if (this.profile !== Profile.SoundCanvas) return;
+        this.clearFlash();
+        this.reloadKeepingPosition();
+      });
+    }).catch(error => {
+      if (this.profile !== Profile.SoundCanvas || this.out.canvas) return;
+      this.profile = this.previous;
+      settings.set('profile', this.profile);
+      if (!this.out.hasRenderer) this.reloadKeepingPosition();
+      const message = error instanceof Error ? error.message : String(error);
+      this.flash(message, 8);
+      this.onROMError?.(message);
+    }).finally(() => { this.preparing = undefined; });
   }
 
   get duration(): number {
@@ -105,7 +160,7 @@ export class PlayerModel {
     }
     const digest = await sha256Hex(bytes, 24);
     if (seq !== this.openSeq) return; // another file was opened meanwhile
-    if (preset.profile !== undefined) { this.profile = preset.profile; settings.set('profile', preset.profile); }
+    if (preset.profile !== undefined) { this.hardwareChange++; this.profile = preset.profile; settings.set('profile', preset.profile); }
     if (preset.mapper !== undefined) { this.mapper = preset.mapper; settings.set('mapper', preset.mapper); }
     if (preset.speakers !== undefined) this.setCheapSpeakers(preset.speakers);
     this.midi = m;
@@ -118,8 +173,9 @@ export class PlayerModel {
     this.knownSeekLimits.clear();
     this.probes.abort();
     this.probes = new AbortController();
-    for (const mapper of new Set([m.resolve(this.mapper, Profile.Win31), m.resolve(this.mapper, Profile.Win95)])) {
-      this.findSeekLimit(m, mapper);
+    if (this.profile !== Profile.SoundCanvas) {
+      const modes = [m.resolve(this.mapper, Profile.Win31), m.resolve(this.mapper, Profile.Win95)];
+      for (const mapper of new Set(modes)) this.findSeekLimit(m, mapper);
     }
     this.rebuild(0, 'playing');
   }
@@ -178,6 +234,18 @@ export class PlayerModel {
     const m = this.midi;
     if (!m) return;
     const seq = ++this.loadSeq;
+    if (this.profile === Profile.SoundCanvas) {
+      if (m.format === 2) return this.failed(pos, "Sound Canvas can't play format-2 MIDI files");
+      if (!this.out.canvas) {
+        if (!keepingAudio || !this.out.hasRenderer) {
+          this.out.clear();
+          this.pausedAt = pos;
+          this.state = next;
+        }
+        this.warmCanvas();
+        return;
+      }
+    }
     if (this.profile === Profile.Win98 && !this.soundFont) {
       if (this.fontDownload) {
         // It's on its way: wait for it as for a level (useSoundFont reloads when it's here).
@@ -195,7 +263,7 @@ export class PlayerModel {
       return;
     }
     const key = this.currentKey(m);
-    const peak = this.knownPeak(key);
+    const peak = this.profile === Profile.SoundCanvas ? 0 : this.knownPeak(key);
     if (peak === null) {
       if (!(keepingAudio && this.out.hasRenderer)) {
         this.out.clear();
@@ -207,9 +275,9 @@ export class PlayerModel {
       this.measureOtherHardware(m);
       return;
     }
-    const gain = songGain(this.profile, peak);
+    const gain = this.profile === Profile.SoundCanvas ? maxGain(this.profile) : songGain(this.profile, peak);
     const mapper = m.resolve(this.mapper, this.profile);
-    if (this.profile !== Profile.Win98 && !this.knownSeekLimits.has(mapper)) {
+    if (this.profile < Profile.Win98 && !this.knownSeekLimits.has(mapper)) {
       const probe = this.findSeekLimit(m, mapper);
       if (pos > 0.05) {
         // Starting mid-song seeks at once, and without the limit the audio thread would work it
@@ -269,7 +337,7 @@ export class PlayerModel {
 
   private measureOtherHardware(m: MIDIFile) {
     for (const p of PROFILES) {
-      if (p === this.profile || (p === Profile.Win98 && !this.soundFont)) continue;
+      if (p === Profile.SoundCanvas || p === this.profile || (p === Profile.Win98 && !this.soundFont)) continue;
       const key = levelKey(p, m.resolve(this.mapper, p));
       if (this.knownPeak(key) === null && !this.unmeasurable.has(key)) this.measureLevel(m, key, false);
     }
@@ -341,6 +409,11 @@ export class PlayerModel {
 
   setProfile(p: Profile) {
     if (p === this.profile) return;
+    this.hardwareChange++;
+    if (p === Profile.SoundCanvas) {
+      this.previous = this.profile;
+      this.warmCanvas();
+    } else if (this.preparing) this.clearFlash();
     this.profile = p;
     settings.set('profile', p);
     this.reloadKeepingPosition();
@@ -443,8 +516,10 @@ export class PlayerModel {
     if (this.profile === Profile.Win98 && !this.soundFont) {
       throw new Error(this.fontDownload ? 'GM.SF2 is still loading' : NEEDS_FONT_TEXT);
     }
+    if (this.profile === Profile.SoundCanvas && !this.out.canvas) throw Error('Sound Canvas is starting');
     return this.pool.export(m.smf, this.profile, m.resolve(this.mapper, this.profile), this.cheapSpeakers,
-      this.knownPeak(this.currentKey(m)), this.soundFont, progress);
+      this.knownPeak(this.currentKey(m)), this.soundFont, progress,
+      this.profile === Profile.SoundCanvas ? this.out.canvas?.roms : undefined);
   }
 }
 

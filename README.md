@@ -1,6 +1,6 @@
 # RetroMIDI
 
-A small Mac MIDI player that looks like a Windows 3.1 app and plays MIDI files the way old Windows PCs did.
+A small MIDI player for Mac and the web that looks like a Windows 3.1 app and plays MIDI files the way old Windows PCs did.
 
 
 
@@ -12,16 +12,19 @@ https://github.com/user-attachments/assets/7309c859-03c8-4f51-814b-b68b4e790441
 | Windows 3.1 (Sound Blaster) | Mono Yamaha OPL2 emulation with the patches and volume curve from Windows 3.1's `MSADLIB.DRV`, expanded to 24 melodic voices with one shared drum kit |
 | Windows 95 (Sound Blaster 16) | Yamaha OPL3 FM emulation with the Win9x FM driver's patches and volume curve |
 | Windows 98/XP (GS Wavetable) | Microsoft's GS Wavetable samples (`gm.dls`, made by Roland in 1996), played by FluidSynth |
-| Roland Sound Canvas (Mac) | SC-55 firmware 1.21 running on 88emu (gearmulator) by The Usual Suspects, with Nuked-SC55 by nukeykt |
+| Roland Sound Canvas | SC-55 firmware 1.21 running on 88emu (gearmulator) by The Usual Suspects, with Nuked-SC55 by nukeykt |
 
 The FM sound comes from [libADLMIDI](https://github.com/Wohlstand/libADLMIDI) and the samples from [FluidSynth](https://github.com/FluidSynth/fluidsynth).
 
-Not on a Mac? The three Windows modes run in your browser at [retromidi.specr.net](https://retromidi.specr.net), with the same look and the same sound. Your files stay on your computer.
+The [web player](https://retromidi.specr.net) runs in your browser. Your MIDI files stay on your computer.
 
-For **Roland Sound Canvas**, press **4** or choose **File > Locate Sound Canvas ROMs…**.
-Select your SC-55 v1.21 ZIP, a folder containing the five ROMs, or the five files together.
-RetroMIDI checks their contents and saves a private copy. The first time you switch, the device
-boots in the background. Tracks then start without a volume scan. The app and downloads exclude the ROMs.
+Press **4** or choose **Roland Sound Canvas** to play through the SC-55. The browser checks for
+a saved set of ROMs, then tries the configured download sources. You can also use
+**File > Locate Sound Canvas ROMs…** on either platform. Choose your SC-55 v1.21 ZIP or
+select the five files together. The Mac app also accepts a folder.
+
+RetroMIDI verifies all five files and saves a local copy. The device boots in the background
+the first time you switch. Songs then start without a volume scan.
 
 ## Install
 
@@ -77,7 +80,7 @@ swiftly install               # the Swift version in .swift-version
 
 ## License
 
-GPL-3 (see [LICENSE](LICENSE)), because libADLMIDI is. FluidSynth is LGPL-2.1-or-later, the Windows 95 FM patches (The Fat Man) are MIT, and the YMFM emulator is BSD. Their license texts ship inside the app. `gm.sf2` is Roland's copyright and isn't included.
+GPL-3 (see [LICENSE](LICENSE)), because libADLMIDI is. FluidSynth is LGPL-2.1-or-later, the Windows 95 FM patches (The Fat Man) are MIT, and the YMFM emulator is BSD. The Sound Canvas uses gearmulator (GPL-3) and Nuked-SC55 (GPL-2.0-or-later). Both builds include the license notices. The sound bank and SC-55 ROMs are excluded from both builds.
 
 The exact source for each release is its [tagged commit](https://github.com/scpedicini/retro-midi/tags).
 [Dependency revisions](scripts/fetch-deps.sh) include the [gearmulator fork](https://github.com/scp-forks/gearmulator).

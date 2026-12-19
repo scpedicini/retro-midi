@@ -6,13 +6,14 @@ import { adlSeekLimit, checkSoundFont, SOUND_FONT_PATH } from '../core/engines';
 import { renderWav } from '../core/export';
 import { measureSlicePeak, type Slice } from '../core/level';
 import { type MapperMode, MIDIFile } from '../core/midi';
+import type { ROMs } from '../store/roms';
 import type { Profile } from '../core/profile';
 
 export type WorkerTask =
   | { type: 'slice'; id: number; file: Uint8Array; profile: Profile; mapper: MapperMode; slice: Slice }
   | { type: 'probe'; id: number; file: Uint8Array; mapper: MapperMode }
   | { type: 'export'; id: number; file: Uint8Array; profile: Profile; mapper: MapperMode; cheapSpeakers: boolean;
-      peak: number | null }
+      peak: number | null; roms?: ROMs }
   | { type: 'checkFont'; id: number; bytes: Uint8Array };
 
 export type ToWorker =
@@ -71,8 +72,13 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
     } else if (m.type === 'probe') {
       post({ type: 'result', id: m.id, seekLimit: adlSeekLimit(E, midi.smfData(m.mapper), 44100) });
     } else {
+      let canvas;
+      if (m.roms) {
+        const { Device, CanvasEngine } = await import('../core/canvas');
+        canvas = new CanvasEngine(await Device.boot(m.roms), midi, m.mapper);
+      }
       const { wav } = renderWav(E, midi, m.profile, m.mapper, m.cheapSpeakers, hasSoundFont, m.peak ?? undefined,
-        done => postRaw({ type: 'progress', id: m.id, done }));
+        done => postRaw({ type: 'progress', id: m.id, done }), canvas);
       post({ type: 'result', id: m.id, wav }, [wav.buffer]);
     }
   } catch (err) {

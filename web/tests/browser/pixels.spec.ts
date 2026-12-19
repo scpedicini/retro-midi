@@ -1,5 +1,5 @@
-// The web window must match the three-mode baseline pixel for pixel: each UI state in
-// tests/fixtures/snapshots/cases.json retains the original three-mode Mac captures.
+// The web window must match the Mac app pixel for pixel: each UI state in
+// tests/fixtures/snapshots/cases.json contains the Mac captures.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
 import { PNG } from 'pngjs';
@@ -11,7 +11,7 @@ interface Case {
 }
 const spec: { version: string; cases: Case[] } = JSON.parse(readFileSync(repo('tests/fixtures/snapshots/cases.json'), 'utf8'));
 
-test('the window, its menus and About match the three-mode baseline', async ({ page }, info) => {
+test('the window, its menus and About match the Mac app', async ({ page }, info) => {
   await openApp(page);
   const drawn: Record<string, { w: number; h: number; rgba: string }> = await page.evaluate(async ({ cases, version }) => {
     const { model, app } = (window as any).retromidi;
@@ -19,7 +19,7 @@ test('the window, its menus and About match the three-mode baseline', async ({ p
     const { PixelView } = await import('/src/ui/view.ts' as string);
     const { AboutDialog } = await import('/src/ui/dialogs.ts' as string);
     const toB64 = (a: Uint8ClampedArray) => { let s = ''; for (let i = 0; i < a.length; i += 0x8000) s += String.fromCharCode(...a.subarray(i, i + 0x8000)); return btoa(s); };
-    const profiles: Record<string, number> = { 31: 0, 95: 1, 98: 2 };
+    const profiles: Record<string, number> = { 31: 0, 95: 1, 98: 2, sc: 3 };
     const mappers: Record<string, number> = { auto: 0, base: 1, extended: 2, all: 3 };
     const out: Record<string, { w: number; h: number; rgba: string }> = {};
     for (const c of cases) {

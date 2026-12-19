@@ -3,10 +3,12 @@
 18 December 2026 · branch `sc55`
 
 A fourth hardware choice, **Roland Sound Canvas**, played by an emulation of a real SC-55 (firmware 1.21) running
-Roland's original ROMs. The web version depends on passing the browser performance tests.
+Roland's original ROMs on Mac and the web.
 
-**Status:** Mac implementation complete. The [web spike](#w0-results--18-december-2026) failed the delivery gate. The [review summaries](#changes-from-review-1) record the findings and design changes.
-Implementation approved. The deterministic Mac build booted in 0.61 s and rendered at 6.9× real time.
+The Mac and web players both implement the fourth mode. See the [browser results](#w0-results--18-december-2026)
+and the [review summaries](#changes-from-review-1).
+
+The deterministic Mac build booted in 0.61 s and rendered at 6.9× real time.
 The one-second fallback pre-roll took 152–166 ms with an opening-rest peak below 0.00044.
 Under heavy concurrent load the fallback took up to 458 ms. ROM replacement uses a validated, immutable snapshot per
 process because every accepted installation has identical contents.
@@ -290,8 +292,7 @@ A state of its own, independent of any song: **no ROMs → booting → ready**, 
 ## Design (web)
 
 The web version runs the same C code compiled to WebAssembly, and its unit tests require byte-for-byte parity with
-the Mac app's renders. Whether the Sound Canvas is fast enough in a browser has not been measured, so the web half
-starts with a spike and a go/no-go, **before** the shared window changes.
+the Mac app's renders. Browser playback is required.
 
 ### W0: feasibility spike
 
@@ -312,12 +313,11 @@ starts with a spike and a go/no-go, **before** the shared window changes.
   (underruns) while the level scan and an export run at the same time, including a spare's boot during playback and a
   second seek during that boot; and whether renders match the Mac's byte for byte.
 - **Gate:** at least 3× real time in the Worker in all three browsers, a boot under 3 s, and no underruns in a
-  ten-minute run under that load. Otherwise the web keeps three modes, and the plan records why.
+  ten-minute run under that load. If the queue runs dry, revise the delivery strategy and retest.
 
 ### W0 results — 18 December 2026
 
-**No-go for the web.** Keep the browser's three Windows modes. The four-block buffer ran dry
-in Safari and Firefox. W1 and W2 are conditional on passing this test and are deferred.
+The first prototype ran out of queued audio in Safari and Firefox. The results below describe that prototype.
 
 The spike linked the 88lib static archives with Emscripten 4.0.23, native WASM exceptions,
 no threads or JIT, the Mac floating-point flags and memory growth. The module was 1,527,497 bytes.
@@ -337,35 +337,41 @@ Two more workers rendered in parallel to simulate offline jobs. Safari 26.6.1 fi
 at 2.76 s and Firefox at 28.26 s. With a Windows 95 render scanning the peak of Final Showdown
 and a separate full-speed SC-55 render, Safari starved at 31.11 s and Firefox at 0.23 s.
 These are first failures under load, not isolated throughput measurements. The test stopped
-on starvation. Chrome ran for 600 seconds without a gap. Browser PCM parity and full export integration remain unverified.
+on starvation. Chrome ran for 600 seconds without a gap.
 
-### W1: the ROMs on the web
+### Integrated browser player
 
-- `ROLAND_SOURCE` (one URL per line, best first): `vite.config.ts` writes the list into the page; `pnpm dev` reads
-  `.env.development.local`; the deploy passes the secret.
-- The page fetches a source, unpacks the zip (zip parsing plus `DecompressionStream('deflate-raw')`), and accepts the
-  source only if all five files are there with the right SHA-256s; otherwise it moves to the next source. The files are
-  kept in IndexedDB, like the sound font. Progress and fallback reuse `FontDownload`'s logic.
-- **File > Locate Sound Canvas ROMs...** on the web takes the zip or the five files.
-- The deploy gains a "Check Sound Canvas ROM sources" step like the GM.SF2 one (CORS, `connect-src`, the five hashes),
-  which also gives the unit tests the ROMs.
+The production implementation uses a separate port per song or seek. It transfers stereo blocks
+of 2,048 frames and allows up to 44 blocks in flight (2.04 seconds). Playback starts with five
+blocks ready (232 ms of audio), or less for a short track. Only consumed samples advance the
+clock. The worker renders ahead while the next device boots. A paused worklet stops returning
+credits. The final WASM module is 1,527,742 bytes. In installed Safari a worker booted in 631 ms
+and rendered the first ten seconds of Final Showdown at 6.65× during live playback.
 
-### W2: the engine and parity
+Chrome, installed Firefox and Safari each completed 600 seconds of muted playback with zero
+reported underruns on this Mac. The test opened a scale, exported it during playback, switched
+to Final Showdown and sought twice 100 ms apart. The player also ran its background level scans
+and spare boots. These results measure the worklet's buffer counters during playback. They
+do not measure physical audio output or performance on a particular phone.
 
-- A TypeScript port of the sequencer and `SoundCanvasEngine` against the Worker; `Profile` gains the Sound Canvas (the
-  persisted profile is clamped to 0-2 today in `model.ts`, and `core/engines.ts` sends every non-Windows-98 profile to
-  libADLMIDI: both change); the same fixed gain.
-- **Export in the browser:** an export can land on any pool worker, and today the only file a pool worker is given is
-  GM.SF2. A Sound Canvas export request carries the checked ROM set (3.4 MB, transferred), and the worker loads the
-  `sc55` module and installs the ROMs into its own file system before opening its private context. Tested with a
-  browser export right after ROM import, on a fresh pool worker.
-- **Parity:** the Sound Canvas's golden renders go in their own file (`tests/fixtures/golden-sc55.json`), so the
-  existing three-profile parity tests and `make-golden.sh` are untouched. If byte-for-byte parity cannot be had (the
-  emulator's resampler computes its filter with runtime `sin`/`cos`), the comparison falls back to a tolerance, which
-  needs reference PCM, not hashes; the existing engines keep exact comparisons.
-- Browser tests: choosing it without ROMs asks for them; with them, it plays, switches mid-song and seeks. The deploy
-  runs only the unit tests today, so these browser tests are a required run (locally and in a CI job) before the
-  fourth option is offered on the site.
+All ten direct and speaker-filtered web renders matched the Mac PCM hashes exactly. A local build
+with the configured source also downloaded, verified and played in Chromium and WebKit with
+Pixel 7 and iPhone 13 touch emulation.
+
+### W1 and W2 implementation
+
+- The browser checks IndexedDB first, then downloads from the configured `ROLAND_SOURCE`
+  mirrors with the same progress and retry handling as GM.SF2. It verifies all five SHA-256
+  hashes before caching the files. The file chooser accepts a ZIP or five individual files.
+- A TypeScript sequencer drives the same 88emu code as the Mac build. Both use fixed 1.5×
+  gain after the shared 5 Hz DC blocker. The live device stays in its worker. An export
+  receives its own copy of the verified ROMs and boots a private device in a pool worker.
+- The web tests compare against `tests/fixtures/golden-sc55.json`. The browser suite checks
+  missing ROMs, local import, download, cache reuse, export on a fresh worker, seeking and
+  switching hardware mid-song.
+- Before deployment, a configured source must pass the ZIP, CORS and site policy checks.
+  The workflow supplies the validated archive to the tests, runs the browser checks and
+  scans the built site for ROMs. No deployment was requested for this branch.
 
 ## Phases
 
@@ -386,15 +392,14 @@ Each phase ends with a review and a commit on `sc55`. After two follow-ups, furt
    4. one live owner survives rapid switches and seeks while two private exports run, the exports matching isolated ones;
    5. playback starts at once with no level scan, measured from the command to SC-55 audio, and the ten-minute run has
       no underruns or late callbacks.
-3. **W0: the web spike.** Go/no-go reported to the user.
-4. **W1-W2: the web's ROMs and engine**, after a "go", not yet offered in the window: the ROM download and storage,
+3. **W0: the web spike.** Test worker throughput and sustained delivery.
+4. **W1-W2: the web's ROMs and engine**, including the ROM download and storage,
    the Workers, the TypeScript sequencer and engine, `golden-sc55.json`, unit and browser tests driven directly.
-5. **The ROM import and GUI, on both at once** (or on the Mac alone after a no-go, with the web's pixel tests given
-   their own three-mode baseline): File > Locate Sound Canvas ROMs..., the radio button, menu, key 4, the labels, the
+5. **The ROM import and GUI on both platforms** include File > Locate Sound Canvas ROMs..., the radio button, menu, key 4, the labels, the
    shared snapshot fixtures, About box, README, `DEVELOPMENT.md`, the release workflow's ROM tests and no-ROM checks,
    the deploy's ROM source check and no-ROM check. The web's controls appear only here, when its engine exists.
    *Done when* a fresh user account can locate the zip and play on the Mac, a fresh browser profile gets the ROMs
-   from `ROLAND_SOURCE` and plays if W0 passes. Release verification runs locally at the owner’s request.
+   from `ROLAND_SOURCE` and plays. Release verification runs locally at the owner’s request.
 
 ## Risks and open questions
 
@@ -407,7 +412,7 @@ Each phase ends with a review and a commit on `sc55`. After two follow-ups, furt
 - **A long SysEx list in the chase** (bulk dumps) could take seconds at MIDI speed; the GS fixture and any real GS songs
   show how common that is.
 - **Dense songs saturate inside the device:** authentic, but possibly harsh. A listening check.
-- **Web audio delivery** failed the W0 gate. See the browser results above.
+- **Web audio delivery** depends on browser scheduling and CPU load. Repeat the sustained test after changes to buffering.
 
 ## Changes from review 1
 

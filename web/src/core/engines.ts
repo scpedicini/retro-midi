@@ -86,6 +86,7 @@ export function adlSeekLimit(E: Engines, smf: Uint8Array, sampleRate: number): n
 /** `seekLimit` is adlSeekLimit's result for `smf` if already known (FM modes only). */
 export function makeEngine(E: Engines, profile: Profile, midi: MIDIFile, smf: Uint8Array, sampleRate: number,
   hasSoundFont: boolean, seekLimit: number | null = null): SynthEngine {
+  if (profile === Profile.SoundCanvas) throw new EngineError('Sound Canvas needs its own worker');
   if (profile === Profile.Win98) {
     if (!hasSoundFont) throw new EngineError('Windows 98 mode needs GM.SF2: use File > Locate GM.SF2...');
     return new FluidEngine(E, midi, smf, sampleRate);

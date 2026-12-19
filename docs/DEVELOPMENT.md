@@ -31,8 +31,11 @@ a complete set. Both workflows run `scripts/check-no-roms.py` against the unpack
 - Windows 3.1 uses libADLMIDI bank 77 (from `MSADLIB.DRV`), the MS AdLib volume model and MAME OPL2 emulation. YMFM OPL2 is the fallback.
 - Windows 95: libADLMIDI bank 58 (The Fat Man's Win9x set), the Win9x volume model, Nuked OPL3 emulation.
 - Windows 98: FluidSynth with `gm.sf2` and linear interpolation.
-- Roland Sound Canvas (Mac) runs the SC-55 v1.21 firmware in 88emu. A serial producer fills a
+- Roland Sound Canvas runs the SC-55 v1.21 firmware in 88emu. On Mac, a serial producer fills a
   44,100-frame queue. Playback begins after 1,024 frames are ready. Each song or seek gets its own queue. A second device boots in the background.
+  On the web, a dedicated worker sends 2,048-frame stereo blocks to the audio worklet. The worklet
+  waits for five blocks before starting and permits up to 44 outstanding blocks. A second worker
+  boots a spare. Each seek gets a new channel so queued audio from the old position cannot play.
   Rapid restarts reuse the current device after reset and silent pre-roll. Each export boots a private
   device. Fixed gain is 1.5× after a 5 Hz DC blocker. See [the plan](PLAN-sc55.md) for measurements.
 
@@ -85,7 +88,7 @@ code as the Mac app, compiled to WebAssembly; `scripts/fetch-deps.sh` fetches th
 ```sh
 cd web && pnpm install
 pnpm exec playwright install    # once: the browsers for the browser tests
-pnpm engines                    # compiles the engines to web/engines/dist/engines.{mjs,wasm}
+pnpm engines                    # compiles the engines to web/engines/dist/
 pnpm dev                        # http://localhost:7722, or from another device the https address it prints
 pnpm typecheck && pnpm test     # unit tests, including byte-for-byte parity with the Mac app
 pnpm test:browser               # Chromium, Firefox and WebKit
@@ -106,6 +109,19 @@ The browser must be able to read the file from localhost (CORS), and its SHA-256
 The production build gets its list from the `GM_SOURCE` GitHub Actions secret. Without sources
 or a saved copy, Windows 98 prompts for the file. Keep the sound bank out of `web/public`.
 
+For Sound Canvas, set `ROLAND_SOURCE` the same way, using direct HTTPS URLs to ZIPs.
+The web build embeds the list. Every source must allow cross-origin requests and its host and
+redirects must be allowed by the site's `connect-src` policy. The deploy tests a configured list
+and requires at least one working source. The browser verifies all five hashes against
+`Sources/RetroMIDI/SoundCanvasROMs.swift` before caching the files in IndexedDB.
+If the download fails, **File > Locate Sound Canvas ROMs…** accepts a ZIP or all five files.
+Keep ROMs outside the site and source tree.
+
+Set `RETROMIDI_SC55_ROMS` to an absolute path to a ZIP for the full browser and unit tests.
+The unit tests also accept a directory. To refresh `tests/fixtures/golden-sc55.json`, build the
+Mac app and run `python3 tests/make-sc55-golden.py` from the repository root. It renders the
+fixtures with the speaker effect both off and on and stores hashes of the PCM.
+
 The parity tests compare against `tests/fixtures/golden.json`, the SHA-256s of the Mac app's
 renders of `tests/fixtures/*.mid`. After a change that's meant to change the sound, run
 `tests/make-golden.sh [gm.sf2]` and commit the new file (without a sound font it keeps the Windows 98
@@ -113,9 +129,9 @@ entries already there). With `RETROMIDI_SF2=/path/to/gm.sf2` the
 tests also check Windows 98. To compare a real song with a Mac render, use
 `node engines/parity.mjs 31 in.mid mac.wav [gm.sf2]` with `RetroMIDI --render 31 --mapper all in.mid mac.wav`.
 
-The web pixel tests use the original three-mode baseline in
-`tests/fixtures/snapshots/cases.json`. After changing the Mac window, run `tests/make-snapshots.sh`
-and commit the PNGs in `tests/fixtures/mac-snapshots/`. The browser tests cover the extra web File menu items separately.
+The web pixel tests compare all four modes against the Mac captures in
+`tests/fixtures/snapshots/`. After changing the window, run `tests/make-snapshots.sh` and commit
+the updated PNGs. The browser tests cover the extra web File menu items separately.
 Text is drawn from `assets/glyphs.txt` on both platforms; edit it (or regenerate it
 with `--glyph-atlas`, which draws from Geneva) to change a character.
 
@@ -152,8 +168,8 @@ The site is https://retromidi.specr.net, served as static files by Caddy on our 
 git push origin main:prod
 ```
 
-`.github/workflows/deploy-web.yml` then compiles the engines, runs the type check and unit tests
-(including the parity tests), builds `web/dist` and checks that every file the page and scripts refer
+`.github/workflows/deploy-web.yml` then compiles the engines, runs the type check, unit tests,
+PCM comparisons and Sound Canvas browser tests, builds `web/dist` and checks that every file the page and scripts refer
 to is there. It copies the build to the server as a new release, along with the previous release's
 scripts (for pages opened just before the switch), and switches the site to it in one step, keeping
 the release before it. It deploys only if the commit is still the tip of `prod`, so re-running an old
@@ -174,7 +190,7 @@ To roll back, push an older commit that has the web version and this workflow:
 
 - If dropping channels joins two event gaps into one longer than 268 million ticks, the rewritten file is invalid. No real file has a gap that size.
 
-- The web version builds its synth inside the audio thread, which takes 10 to 35 ms for ordinary files
+- The web version builds the Windows synths inside the audio thread, which takes 10 to 35 ms for ordinary files
   but longer for very large ones (around 1 MB of MIDI). The audio can stutter for a moment when such a
   file is loaded or the hardware is switched. The FM seek limit is already worked out in a worker for
   this reason; the rest would need the engine built off the audio thread and handed over.

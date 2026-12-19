@@ -93,7 +93,7 @@ export class MIDIFile {
   get metadata(): MIDIMetadata {
     return this.info ??= this.format <= 1 ? readMetadata(this.tracks[0]) : {};
   }
-  private readonly tempos: { tick: number; usPerQuarter: number }[];
+  readonly tempos: { tick: number; usPerQuarter: number }[];
 
   constructor(raw: Uint8Array) {
     let d = raw;
@@ -211,7 +211,7 @@ export class MIDIFile {
 
   // Timing
 
-  private get smpteSecondsPerTick(): number | null {
+  get smpteSecondsPerTick(): number | null {
     if (!(this.division & 0x8000)) return null;
     const hi = (this.division >> 8) & 0xff;
     const fps = -(hi >= 128 ? hi - 256 : hi);
@@ -219,7 +219,7 @@ export class MIDIFile {
     return fps > 0 && tpf > 0 ? 1 / (fps * tpf) : 1 / 1000;
   }
 
-  private get ticksPerQuarter(): number { return Math.max(1, this.division & 0x7fff); }
+  get ticksPerQuarter(): number { return Math.max(1, this.division & 0x7fff); }
 
   secondsAtTick(t: number): number {
     const spt = this.smpteSecondsPerTick;
