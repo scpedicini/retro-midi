@@ -24,7 +24,7 @@ export function voiceLine(p: Profile): string {
 
 /** Fixed gain for the Sound Canvas. The Windows modes reduce this gain for loud songs. */
 export function maxGain(p: Profile): number {
-  return [6.0, 2.2, 1.1, 1.5][p];
+  return [6.0, 2.2, 1.1, 1.8][p];
 }
 
 export const isMono = (p: Profile) => p === Profile.Win31;

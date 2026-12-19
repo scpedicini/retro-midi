@@ -58,7 +58,7 @@ enum Profile: Int, CaseIterable {
         case .win31: return 6.0
         case .win95: return 2.2
         case .win98: return 1.1
-        case .soundCanvas: return 1.5
+        case .soundCanvas: return 1.8
         }
     }
 

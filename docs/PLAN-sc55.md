@@ -18,10 +18,10 @@ zero late callbacks. First audio after boot took 19 ms, restart took 104 ms, and
 WAV exports matched the isolated export. The longest callback interval was 11.87 ms and the
 longest render including lock acquisition took 52 µs.
 
-The fixed gain is **1.5×**. The ten bundled songs, five fixtures and a 16-channel loud brass stress
-case had zero clipped samples, both directly and through the speaker filter. Highest peaks were
-0.778 direct and 0.525 through speakers. The scale at unity measured 0.0269 RMS versus 0.0559
-in Windows 95 over its first two seconds. The 1.5× setting brings them closer while retaining headroom.
+The fixed gain is **1.8×**. Raising it from 1.5× added 1.6 dB and brought “Fell in a Wishing Well”
+from −23.5 to −21.9 LUFS with the speaker effect off. The ten bundled songs, five fixtures and
+a 16-channel loud brass stress case had zero clipped samples, both directly and through the
+speaker filter. Highest peaks were 0.933 direct and 0.540 through speakers.
 
 ## What the user decided
 
@@ -363,7 +363,7 @@ Pixel 7 and iPhone 13 touch emulation.
 - The browser checks IndexedDB first, then downloads from the configured `ROLAND_SOURCE`
   mirrors with the same progress and retry handling as GM.SF2. It verifies all five SHA-256
   hashes before caching the files. The file chooser accepts a ZIP or five individual files.
-- A TypeScript sequencer drives the same 88emu code as the Mac build. Both use fixed 1.5×
+- A TypeScript sequencer drives the same 88emu code as the Mac build. Both use fixed 1.8×
   gain after the shared 5 Hz DC blocker. The live device stays in its worker. An export
   receives its own copy of the verified ROMs and boots a private device in a pool worker.
 - The web tests compare against `tests/fixtures/golden-sc55.json`. The browser suite checks

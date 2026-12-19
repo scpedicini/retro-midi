@@ -1,12 +1,12 @@
 {
-  "default-program.mid|direct": "575ab76bf65d55ba1b9c57d038893e09c49367f96b93839e803933c2433a20ca",
-  "default-program.mid|speakers": "b817a15927d13b056622b8f9203e6fdaf687736025fdf4d9caf728fad9cd7c8a",
-  "dual.mid|direct": "6c106c8cef5f3dcf973973239672ac5f0dd41fd0479db1577be0add597b4afad",
-  "dual.mid|speakers": "2addcaf34e1b5bf22c52af60d943c650bdd41e76a79e5a06f44e5df808797d4b",
-  "gs/setup.mid|direct": "ef0d8f5f557126fec1c27511f4093d8a46efa643c827b56bbd007e22fd9e84ed",
-  "gs/setup.mid|speakers": "b788257f3758a5f4d782b9a1905c41e2fb52d6521814b335a89458d75882e3ed",
-  "scale.mid|direct": "8ba2b914eb614019821016cb3ec1b18b5b71b5074cd9172dc7f150a3666a83ed",
-  "scale.mid|speakers": "2bd645ee42175d4a114c86af0ae8bec15c12c8e95ef41a1b43774dc89d07f26b",
-  "snare.mid|direct": "f9dde95eace84810e9f6ac546f11c8882dbc23853e2bce4304df2e9c724f2734",
-  "snare.mid|speakers": "a43470c424635c2f01545c9a503ffab425e57671a8651fe6d851b4a44066fb3f"
+  "default-program.mid|direct": "31f99db9ac7b9c54b7fd5bc49cc57234f59fef97f37c06c91b1b665c797ed267",
+  "default-program.mid|speakers": "e67f41d00d789b7533eead5f52eb3b519e8bac0593e08e915e4611390e48953f",
+  "dual.mid|direct": "7079f8d47285ec1f6316b7526133f66d69e0de312741dac8023a581405bc86a0",
+  "dual.mid|speakers": "01c859a0b97bd71fcd7ea8b536cd35a08771c37613128250770dc1f7ca28d8af",
+  "gs/setup.mid|direct": "aee51c8af1e1a2af2a8bf4f929ea7feacf2e827d25b3ae94a720f1cfe334d582",
+  "gs/setup.mid|speakers": "115b5add26ae96b81d393b729812640380872ed6a2b478fbf28618173f7d52ed",
+  "scale.mid|direct": "4c0ed520cbe1ffeb19f371ee5441064870067e38370f33214053d97fc20f289f",
+  "scale.mid|speakers": "01776c99a54de68bf07ba4b81274c3c1cc9c73b5f2b87dd6aa06eb7e77910ec2",
+  "snare.mid|direct": "8faf538e2a5c623450dd9a72d33633a070e348f8da6943c522eca6c0c9d952f7",
+  "snare.mid|speakers": "aa8b4429c358c9a272ae2a0907b1e42ff344ae2d6c8c34f94a64a407bcaad195"
 }

@@ -37,7 +37,7 @@ a complete set. Both workflows run `scripts/check-no-roms.py` against the unpack
   waits for five blocks before starting and permits up to 44 outstanding blocks. A second worker
   boots a spare. Each seek gets a new channel so queued audio from the old position cannot play.
   Rapid restarts reuse the current device after reset and silent pre-roll. Each export boots a private
-  device. Fixed gain is 1.5× after a 5 Hz DC blocker. See [the plan](PLAN-sc55.md) for measurements.
+  device. Fixed gain is 1.8× after a 5 Hz DC blocker. See [the plan](PLAN-sc55.md) for measurements.
 
 The Mac and web builds share the FM setup in `Sources/CEngines/fm.h`. A single OPL2 in rhythm mode has six melodic voices. Windows 3.1 mode runs four emulated chips for 24 melodic voices, keeping all percussion on the first chip so closed hi-hats cut off open ones and toms retune the same rhythm section. The default MS AdLib allocation reuses released voices for the same instrument. Forcing OffDelay lets old bass notes build up during fast runs in Canyon. A 12 kHz low-pass filter models the card output even when the optional speaker effect is off.
 
