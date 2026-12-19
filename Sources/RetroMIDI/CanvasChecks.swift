@@ -26,6 +26,18 @@ enum CanvasChecks {
         try check(score.chase(before: score.events.count - 1).map(\.bytes) == expected, "chase or wire order")
         try check(score.events.last?.frame == 66150 && score.end == 110250, "tempo map and EOT")
         try check(score.events.last?.bytes == [0xb0, 6, 2], "target data entry")
+        // Repeated mixer snapshots on section boundaries must not queue ahead of drums.
+        // A changed value, a different channel or a reset must still reach the synth.
+        let mixer: [UInt8] = [
+            0, 0xb0, 7, 90, 0, 0xb1, 7, 90, 96, 0xb0, 7, 90, 0, 0xb1, 7, 90,
+            0, 0x99, 49, 112, 0, 0xb0, 7, 80, 0, 0xb0, 121, 0, 0, 0xb0, 7, 80,
+            0, 0xff, 47, 0]
+        var header: [UInt8] = Array("MThd".utf8) + [0,0,0,6,0,0,0,1,0,96]
+        header += Array("MTrk".utf8) + [0,0,0,UInt8(mixer.count)] + mixer
+        let burst = try CanvasScore(MIDIFile(data: Data(header)), mapper: .all)
+        try check(burst.events.filter { $0.frame == 22050 }.map(\.bytes) == [
+            [0x99, 49, 112], [0xb0, 7, 80], [0xb0, 121, 0], [0xb0, 7, 80]
+        ] && burst.events.count == 6, "mixer snapshot before crash")
         print("Sound Canvas sequencing passed")
     }
 

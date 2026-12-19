@@ -54,7 +54,32 @@ export function score(midi: MIDIFile, mapper: MapperMode) {
     }
     return Math.round((seconds + (target - tick) * us / 1e6 / midi.ticksPerQuarter) * RATE);
   }
-  const events = merged.sort((a, b) => a.tick - b.tick).map(e => ({ frame: frame(e.tick), bytes: e.bytes }));
+  // The emulated MIDI port serializes even simultaneous messages. Repeated
+  // mixer snapshots can otherwise hold up a downbeat by tens of milliseconds.
+  // Compare only absolute controls, in wire order after channel mapping.
+  const controls = Array.from({ length: 16 }, () => new Map<number, number>());
+  const events: Event[] = [];
+  merged.sort((a, b) => a.tick - b.tick);
+  for (const { tick, bytes } of merged) {
+    const [status, cc, value] = bytes;
+    const channel = controls[status & 15];
+    const kind = status & 240;
+    if (kind === 240) {
+      // SysEx and escaped streams can change any part.
+      for (const state of controls) state.clear();
+    } else if (kind === 192) {
+      channel.clear();
+    } else if (kind === 176) {
+      if ([1, 7, 10, 11, 74, 91, 93].includes(cc) && !(cc === 10 && value === 0)) {
+        if (channel.get(cc) === value) continue;
+        channel.set(cc, value);
+      } else {
+        // Keep bank, parameter, fine-control and reset transactions intact.
+        channel.clear();
+      }
+    }
+    events.push({ frame: frame(tick), bytes });
+  }
   return { events, end: frame(midi.lastTick) };
 }
 

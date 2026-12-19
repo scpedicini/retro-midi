@@ -20,6 +20,37 @@ test('GS wire format, setup order and end of track', () => {
   expect(end).toBe(44100);
 });
 
+function messages(track: number[]) {
+  const body = [...track, 0, 255, 47, 0];
+  return new MIDIFile(new Uint8Array([
+    77, 84, 104, 100, 0, 0, 0, 6, 0, 0, 0, 1, 0, 96,
+    77, 84, 114, 107, 0, 0, body.length >> 8, body.length & 255, ...body,
+  ]));
+}
+
+test('the 56 repeated controls at a section change do not delay the crash', () => {
+  // The mixer burst at 1:00 in Fell in a Wishing Well, reduced to two beats.
+  const setup = Array.from({ length: 8 }, (_, ch) =>
+    [1, 7, 10, 11, 74, 91, 93].flatMap(cc => [0, 176 + ch, cc, 64])).flat();
+  const repeat = setup.slice();
+  repeat[0] = 96;
+  const midi = messages([...setup, ...repeat, 0, 153, 49, 112, 1, 153, 36, 91]);
+  const { events } = score(midi, MapperMode.All);
+  expect(events.filter(e => e.frame === 0)).toHaveLength(56);
+  expect(events.slice(56)).toEqual([
+    { frame: 22050, bytes: [153, 49, 112] },
+    { frame: 22280, bytes: [153, 36, 91] },
+  ]);
+});
+
+test('changed controls and writes after reset, program or SysEx survive', () => {
+  const volume = [176, 7, 80];
+  const wire = [[176, 7, 90], volume, [176, 121, 0], volume, [192, 12], volume,
+    [240, 126, 127, 9, 1, 247], volume, [176, 6, 1], [176, 6, 1]];
+  const midi = messages(wire.flatMap(b => b[0] === 240 ? [0, 240, b.length - 1, ...b.slice(1)] : [0, ...b]));
+  expect(score(midi, MapperMode.All).events.map(e => e.bytes)).toEqual(wire);
+});
+
 for (const [key, hash] of Object.entries(golden)) {
   test.skipIf(!folder)(key, async () => {
     const paths = statSync(folder!).isDirectory() ? readdirSync(folder!).map(f => join(folder!, f)) : [folder!];

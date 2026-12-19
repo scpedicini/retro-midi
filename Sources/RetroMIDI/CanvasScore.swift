@@ -63,7 +63,31 @@ struct CanvasScore {
             let time = seconds + Double(target - tick) * us / 1e6 / midi.ticksPerQuarter
             return Int((time * Double(Self.rate)).rounded())
         }
-        events = merged.map { Event(frame: frame($0.tick), bytes: $0.bytes) }
+        // The emulated MIDI port serializes even simultaneous messages. Skip
+        // unchanged absolute controls in wire order so repeated mixer snapshots
+        // don't delay the notes behind them. Keep in sync with web/src/core/canvas.ts.
+        var controls = Array(repeating: [UInt8: UInt8](), count: 16)
+        events = merged.compactMap { event -> Event? in
+            let bytes = event.bytes
+            let channel = Int(bytes[0] & 15)
+            switch bytes[0] & 0xf0 {
+            case 0xf0: // SysEx or escaped stream can change any part.
+                controls = Array(repeating: [:], count: 16)
+            case 0xc0:
+                controls[channel].removeAll(keepingCapacity: true)
+            case 0xb0:
+                let cc = bytes[1], value = bytes[2]
+                if [1, 7, 10, 11, 74, 91, 93].contains(cc) && !(cc == 10 && value == 0) {
+                    if controls[channel][cc] == value { return nil }
+                    controls[channel][cc] = value
+                } else {
+                    // Preserve bank, parameter, fine-control and reset transactions.
+                    controls[channel].removeAll(keepingCapacity: true)
+                }
+            default: break
+            }
+            return Event(frame: frame(event.tick), bytes: bytes)
+        }
         end = frame(midi.lastTick)
     }
 
