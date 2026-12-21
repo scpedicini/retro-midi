@@ -107,8 +107,8 @@ export function button(c: PixelCanvas, r: IRect, label: string, pressed: boolean
   mnemonicText(c, label, inner.x + Math.trunc((inner.w - tw) / 2) + o, inner.y + Math.trunc((inner.h - 12) / 2) + o, Pal.black);
 }
 
-/** Minimize / maximize arrow button from the title bar. */
-export function titleButton(c: PixelCanvas, r: IRect, up: boolean, pressed: boolean, restore = false) {
+/** The gray face of a title-bar or scroll-bar button, raised or pressed in. */
+function face(c: PixelCanvas, r: IRect, pressed: boolean) {
   c.fillRect(r, Pal.gray);
   if (pressed) {
     c.hline(r.x, r.x + r.w - 1, r.y, Pal.dark);
@@ -121,6 +121,11 @@ export function titleButton(c: PixelCanvas, r: IRect, up: boolean, pressed: bool
     c.vline(r.x + r.w - 1, r.y, r.y + r.h - 1, Pal.dark);
     c.vline(r.x + r.w - 2, r.y + 1, r.y + r.h - 1, Pal.dark);
   }
+}
+
+/** Minimize / maximize arrow button from the title bar. */
+export function titleButton(c: PixelCanvas, r: IRect, up: boolean, pressed: boolean, restore = false) {
+  face(c, r, pressed);
   const o = pressed ? 1 : 0;
   const cx = r.x + Math.trunc(r.w / 2) - 1 + o, cy = r.y + Math.trunc(r.h / 2) - 2 + o;
   for (let i = 0; i < 4; i++) {
@@ -129,6 +134,14 @@ export function titleButton(c: PixelCanvas, r: IRect, up: boolean, pressed: bool
       c.hline(cx - i, cx + i, cy + 6 - i, Pal.black);
     } else c.hline(cx - i, cx + i, up ? cy + i : cy + 3 - i, Pal.black);
   }
+}
+
+/** The left or right arrow button of a horizontal scroll bar. */
+export function sideButton(c: PixelCanvas, r: IRect, left: boolean, pressed: boolean) {
+  face(c, r, pressed);
+  const o = pressed ? 1 : 0;
+  const cx = r.x + Math.trunc(r.w / 2) - 2 + o, cy = r.y + Math.trunc(r.h / 2) - 1 + o;
+  for (let i = 0; i < 4; i++) c.vline(left ? cx + i : cx + 3 - i, cy - i, cy + i, Pal.black);
 }
 
 /** The control-menu box at the left of a title bar (the "spacebar" icon). */
@@ -149,6 +162,15 @@ export function caption(c: PixelCanvas, r: IRect, title: string, active: boolean
   c.text(t, r.x + Math.max(2, Math.trunc((r.w - tw) / 2)), r.y + 4, active ? Pal.white : Pal.black, true);
 }
 
+/** One line of a pixel drop-down menu. Titles mark their mnemonic with "&". */
+export interface MenuEntry {
+  title: string;
+  enabled?: boolean;
+  checked?: boolean;
+  separator?: boolean;
+  action?: () => void;
+}
+
 const CHECK_ROWS = [
   '......#',
   '.....##',
@@ -161,6 +183,42 @@ const CHECK_ROWS = [
 
 export function checkmark(c: PixelCanvas, x: number, y: number, ink: Color) {
   c.sprite(CHECK_ROWS, x, y, { '#': ink });
+}
+
+/** Draws a drop-down menu with its top-left at (x, y), or further left so that it ends by `right`.
+ *  Returns its rectangle and one for each entry. */
+export function dropDown(c: PixelCanvas, x: number, y: number, right: number, entries: MenuEntry[], hover: number | null) {
+  const itemH = 14, sepH = 5, gutter = 16;
+  const widths = entries.filter(e => !e.separator).map(e => c.textWidth(stripMnemonic(e.title)));
+  const textW = widths.length ? Math.max(...widths) : 40;
+  const w = 1 + gutter + textW + 16 + 1;
+  // Items run edge to edge inside the 1px frame, so a highlight meets the border with no white strip.
+  const h = 1 + entries.reduce((s, e) => s + (e.separator ? sepH : itemH), 0) + 1;
+  x = Math.min(x, right - w);
+  const rect = new IRect(x, y, w, h);
+  c.fill(x + 2, y + 2, w, h, Pal.dark); // drop shadow
+  c.fillRect(rect, Pal.white);
+  c.frame(rect, Pal.black);
+  const items: IRect[] = [];
+  let cy = y + 1;
+  entries.forEach((e, i) => {
+    if (e.separator) {
+      c.hline(x + 1, x + w - 2, cy + 2, Pal.black);
+      items.push(new IRect(x + 1, cy, w - 2, sepH));
+      cy += sepH;
+      return;
+    }
+    const ir = new IRect(x + 1, cy, w - 2, itemH);
+    const lit = hover === i;
+    if (lit) c.fillRect(ir, Pal.navy);
+    const enabled = e.enabled !== false;
+    const ink = enabled ? (lit ? Pal.white : Pal.black) : (lit ? Pal.gray : Pal.dark);
+    if (e.checked) checkmark(c, x + 5, cy + 4, ink);
+    mnemonicText(c, e.title, x + 1 + gutter, cy + 1, ink);
+    items.push(ir);
+    cy += itemH;
+  });
+  return { rect, items };
 }
 
 /** App icon (32x32): a tiny Windows 3.1 window holding an eighth note. */

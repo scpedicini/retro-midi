@@ -13,6 +13,11 @@
 // "hardware" is "3.1", "95" or "98"; "speakers" is Cheap speakers on or off; "mapper" is "auto",
 // "base", "extended" or "all". Whatever a song leaves out stays as the visitor had it. Songs listed
 // come first, in that order. Other files follow in natural order (2 before 10).
+//
+// Text files in the directory (.nfo, .txt, .diz) follow the songs and open in Notepad. Notepad's
+// font has the characters of IBM code page 437, so keep a UTF-8 file to those. A file with a number
+// before its extension is a narrower layout of the file without it (RELEASE.36.NFO of RELEASE.NFO):
+// it has no icon of its own, and Notepad shows it where the wider one doesn't fit, as on a phone.
 import { MapperMode } from './core/midi';
 import { Profile } from './core/profile';
 
@@ -28,9 +33,17 @@ export interface Sample {
   preset: Preset;
 }
 
+/** A text file that comes with an album, with any narrower layouts of it for small screens. */
+export interface Doc {
+  name: string;
+  text: string;
+  narrower?: string[];
+}
+
 export interface SampleFolder {
   title: string;
   songs: Sample[];
+  docs?: Doc[];
 }
 
 export interface Manifest {
@@ -73,7 +86,22 @@ export function sampleFolder(files: Record<string, string>, manifest: Manifest =
   return { title: manifest.title || DEFAULT_TITLE, songs };
 }
 
-export function albums(files: Record<string, string>, manifests: Record<string, Manifest>): SampleFolder[] {
+/** A folder's text files by name, in natural order, each with its narrower layouts: files named
+ *  like it with a number before the extension. */
+export function textFiles(byName: Record<string, string>): Doc[] {
+  const docs = new Map<string, Doc>();
+  const wider = (name: string) => name.replace(/\.\d+(\.[^.]+)$/, '$1');
+  const names = Object.keys(byName).sort(order.compare);
+  for (const name of names) if (wider(name) === name || !(wider(name) in byName)) docs.set(name, { name, text: byName[name] });
+  for (const name of names) {
+    const doc = docs.has(name) ? undefined : docs.get(wider(name));
+    if (doc) (doc.narrower ??= []).push(byName[name]);
+  }
+  return [...docs.values()];
+}
+
+export function albums(files: Record<string, string>, manifests: Record<string, Manifest>,
+  texts: Record<string, string> = {}): SampleFolder[] {
   const folders = new Map<string, Record<string, string>>();
   for (const [path, url] of Object.entries(files)) {
     const dir = path.slice(0, path.lastIndexOf('/'));
@@ -82,7 +110,10 @@ export function albums(files: Record<string, string>, manifests: Record<string, 
   }
   return [...folders].sort(([a], [b]) => order.compare(a, b)).map(([dir, songs]) => {
     const manifest = manifests[dir + '/samples.json'];
-    return sampleFolder(songs, { ...manifest, title: manifest?.title || dir.split('/').pop() });
+    const folder = sampleFolder(songs, { ...manifest, title: manifest?.title || dir.split('/').pop() });
+    const docs = textFiles(Object.fromEntries(Object.entries(texts)
+      .filter(([path]) => path.slice(0, path.lastIndexOf('/')) === dir).map(([path, text]) => [path.split('/').pop()!, text])));
+    return docs.length ? { ...folder, docs } : folder;
   });
 }
 
@@ -91,6 +122,8 @@ const files = import.meta.glob<string>(['../samples/*/*.{mid,midi,rmi,kar,smf}',
   { query: '?url&no-inline', import: 'default', eager: true, caseSensitive: false });
 const manifests = import.meta.glob<Manifest>(['../samples/*/samples.json', '!../samples/Sample MIDIs/**'],
   { import: 'default', eager: true });
+const texts = import.meta.glob<string>(['../samples/*/*.{nfo,txt,diz}', '!../samples/Sample MIDIs/**'],
+  { query: '?raw', import: 'default', eager: true, caseSensitive: false });
 
 // Sample MIDIs holds test songs (a long name, two channels, a scale) for pnpm dev and the tests. A
 // build leaves its files out entirely, which takes a lazy glob: an eager one emits them even here.
@@ -101,4 +134,4 @@ if (import.meta.env.DEV) {
   Object.assign(manifests, import.meta.glob<Manifest>('../samples/Sample MIDIs/samples.json', { import: 'default', eager: true }));
 }
 
-export const SAMPLES = albums(files, manifests);
+export const SAMPLES = albums(files, manifests, texts);

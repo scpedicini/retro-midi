@@ -154,6 +154,19 @@ The player accepts .mid, .midi, .rmi, .kar and .smf files. It sorts filenames in
 and [the supported settings](../web/src/samples.ts). Listed filenames must match exactly.
 Unlisted tracks follow the listed ones and use the player's current settings.
 
+A text file next to the songs (.nfo, .txt or .diz) appears after them and opens in Notepad when
+double-clicked. Save it as UTF-8 and keep to the characters of IBM code page 437 (letters, the
+shade and block characters, line drawing), at most 80 columns wide: Notepad draws it in an 8x16
+DOS font (`web/src/ui/unscii-16.hex`) and shows "?" for anything else. The unit tests check every
+bundled text file for both. The file goes into the page's script, so keep it small.
+
+Every window is drawn at the player's scale, so a phone has room for about 40 columns, not 80.
+To keep a text file readable there, add a narrower layout of it with a number before the
+extension: `RELEASE.36.NFO` beside `RELEASE.NFO`. It gets no icon of its own. Notepad shows the
+widest layout that fits its window without scrolling sideways, centred, and swaps when the window
+changes (a phone turned sideways, Maximize). Keep a narrow layout to 36 columns, which fits a
+320-pixel-wide phone; 76 columns fit an iPhone held sideways.
+
 The caption uses the sequence name in the first MIDI track, falling back to the filename.
 For credits, add text events such as `Composer: Shaun Pedicini`, `Author: ...` or `Artist: ...`
 at the start of that track. **File → File Info** shows those credits and any copyright notice.

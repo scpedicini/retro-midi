@@ -29,7 +29,7 @@ export class FolderWindow {
   /** A null album is the File menu's group of all albums. */
   constructor(readonly album: SampleFolder | null, albums: SampleFolder[]) {
     this.title = album?.title ?? 'Albums';
-    this.names = album ? album.songs.map(s => s.name) : albums.map(a => a.title);
+    this.names = album ? [...album.songs, ...album.docs ?? []].map(s => s.name) : albums.map(a => a.title);
     const n = this.names.length, cols = Math.min(n, n <= 6 ? 3 : 4);
     this.normalWidth = Math.max(168, Math.min(306, this.canvas.textWidth(this.title, true) + 71), 2 * PAD + cols * CELL_W);
     this.normalHeight = TOP + PAD + Math.min(5, Math.ceil(n / cols)) * CELL_H;
@@ -47,7 +47,9 @@ export class FolderWindow {
 
   get text() {
     const what = this.album ? 'song' : 'album';
-    return `${this.title}: ${this.names.length} ${what}${this.names.length === 1 ? '' : 's'}. ${this.names[this.selected]} is selected. `
+    const docs = this.album?.docs?.length ?? 0, n = this.names.length - docs;
+    const texts = docs ? ` and ${docs} text file${docs === 1 ? '' : 's'}` : '';
+    return `${this.title}: ${n} ${what}${n === 1 ? '' : 's'}${texts}. ${this.names[this.selected]} is selected. `
       + `The arrow keys choose a ${what}, Enter opens it, Escape closes the folder.`;
   }
 
@@ -113,7 +115,8 @@ export class FolderWindow {
       if (i >= this.names.length) break;
       const x = this.left + (j % this.cols) * CELL_W + CELL_W / 2;
       const y = TOP + Math.floor(j / this.cols) * CELL_H;
-      drawItem(c, x, y, this.labels[i], !this.album, active && i === this.selected, Pal.black);
+      const icon = !this.album ? FOLDER_ROWS : i < this.album.songs.length ? DOC_ROWS : TEXT_ROWS;
+      drawItem(c, x, y, this.labels[i], icon, active && i === this.selected, Pal.black);
     }
     if (this.menu) {
       c.fill(3, 21, 91, 34, Pal.dark);
@@ -197,8 +200,8 @@ export class FolderWindow {
   }
 }
 
-function drawItem(c: PixelCanvas, cx: number, y: number, lines: string[], folder: boolean, selected: boolean, ink: number) {
-  c.sprite(folder ? FOLDER_ROWS : DOC_ROWS, cx - 16, y,
+function drawItem(c: PixelCanvas, cx: number, y: number, lines: string[], icon: string[], selected: boolean, ink: number) {
+  c.sprite(icon, cx - 16, y,
     { '#': Pal.black, w: Pal.white, g: Pal.gray, y: Pal.yellow, o: Pal.olive });
   lines.forEach((line, j) => {
     const tw = c.textWidth(line), lx = cx - Math.ceil(tw / 2), ly = y + 35 + j * 12;
@@ -209,7 +212,7 @@ function drawItem(c: PixelCanvas, cx: number, y: number, lines: string[], folder
 
 export function drawFolderIcon(c: PixelCanvas, title: string, selected: boolean) {
   c.fill(0, 0, c.width, c.height, Pal.teal);
-  drawItem(c, c.width >> 1, 0, twoLines(c, title, c.width - 6), true, selected, Pal.white);
+  drawItem(c, c.width >> 1, 0, twoLines(c, title, c.width - 6), FOLDER_ROWS, selected, Pal.white);
 }
 
 /** Dithered, transparent copy of the document that follows a drag. */
@@ -289,3 +292,7 @@ const DOC_ROWS = [
   '................................',
   '................................',
 ];
+// The same page holding lines of text instead: a text file, which opens in Notepad.
+const TEXT_LINES: Record<number, number> = { 11: 14, 13: 16, 15: 11, 17: 16, 19: 13, 21: 16, 23: 9, 25: 15 };
+const TEXT_ROWS = DOC_ROWS.map((row, y) => y < 10 || y > 28 ? row
+  : '.....#ww' + '#'.repeat(TEXT_LINES[y] ?? 0).padEnd(18, 'w') + '#.....');

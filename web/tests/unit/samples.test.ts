@@ -3,7 +3,7 @@ import { existsSync, readdirSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
 import { MapperMode } from '../../src/core/midi';
 import { Profile } from '../../src/core/profile';
-import { albums, DEFAULT_TITLE, sampleFolder, SAMPLES } from '../../src/samples';
+import { albums, DEFAULT_TITLE, sampleFolder, SAMPLES, textFiles } from '../../src/samples';
 
 const files = { '../samples/B.MID': '/b.mid', '../samples/A.MID': '/a.mid', '../samples/C.MID': '/c.mid' };
 
@@ -43,6 +43,24 @@ describe('sampleFolder', () => {
     expect(list[0].songs[0].preset).toEqual({});
     expect(list[1].songs[0].preset).toEqual({ speakers: true });
     expect(albums({}, {})).toEqual([]);
+  });
+
+  test("an album's text files follow its songs, in natural order; other folders' are left out", () => {
+    const list = albums({ 'A/1.mid': '/a1', 'B/1.mid': '/b1' }, {},
+      { 'A/README.TXT': 'read me', 'A/2.nfo': 'two', 'C/LOST.TXT': 'no songs here' });
+    expect(list[0].docs).toEqual([{ name: '2.nfo', text: 'two' }, { name: 'README.TXT', text: 'read me' }]);
+    expect(list[1].docs).toBeUndefined();
+    expect(list.length).toBe(2);
+  });
+
+  test('a file with a number before its extension is a narrower layout of the file without it', () => {
+    expect(textFiles({ 'RELEASE.36.NFO': 'narrow', 'RELEASE.NFO': 'wide', 'RELEASE.50.NFO': 'medium', 'NOTES.TXT': 'notes',
+      'V1.2.TXT': 'on its own: there is no V1.TXT', 'RELEASE copy.NFO': 'a copy' })).toEqual([
+      { name: 'NOTES.TXT', text: 'notes' },
+      { name: 'RELEASE copy.NFO', text: 'a copy' },
+      { name: 'RELEASE.NFO', text: 'wide', narrower: ['narrow', 'medium'] },
+      { name: 'V1.2.TXT', text: 'on its own: there is no V1.TXT' },
+    ]);
   });
 
   test('every album file has its own fetchable URL', () => {
