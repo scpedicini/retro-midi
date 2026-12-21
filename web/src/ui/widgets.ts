@@ -52,19 +52,22 @@ export function fit(c: PixelCanvas, s: string, maxWidth: number, bold = false): 
   return chars.slice(0, n).join('') + '...';
 }
 
-/** A two-line label. Break long filenames between letters when there's no space. */
+/** A two-line label, broken at the last space that fits. With no space, before the extension
+ *  ("Crysanthem" / ".MID"), and only between letters when even the part before it is too long. */
 export function twoLines(c: PixelCanvas, text: string, width: number): string[] {
   if (c.textWidth(text) <= width) return [text];
   const chars = graphemes(text);
-  let used = -1, end = 0, space = 0;
+  let used = -1, end = 0, space = 0, dot = 0;
   for (const ch of chars) {
     if (ch === ' ') space = end;
+    else if (ch === '.' && end > 0) dot = end;
     used += c.charWidth(ch) + 1;
     if (used > width) break;
     end++;
   }
-  const at = space || end;
-  return [chars.slice(0, at).join(''), fit(c, chars.slice(at).join('').trimStart(), width)];
+  const at = space || dot || end;
+  const rest = fit(c, chars.slice(at).join('').trimStart(), width);
+  return [chars.slice(0, at).join(''), rest.replace(/[\s.]+\.\.\.$/, '...')]; // not "Well...."
 }
 
 // 3D pieces

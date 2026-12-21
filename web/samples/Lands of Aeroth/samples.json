@@ -6,6 +6,7 @@
     "Crysanthem.MID": { "hardware": "98", "speakers": false, "mapper": "auto" },
     "Vascular Reactor.MID": { "hardware": "98", "speakers": false, "mapper": "auto" },
     "Final Showdown.MID": { "hardware": "95", "speakers": false, "mapper": "auto" },
-    "Tongue my Nimbus.MID": { "hardware": "95", "speakers": false, "mapper": "auto" }
+    "Tongue my Nimbus.MID": { "hardware": "95", "speakers": false, "mapper": "auto" },
+    "Split my Lincoln Logs.MID": { "hardware": "3.1", "speakers": false, "mapper": "auto" }
   }
 }

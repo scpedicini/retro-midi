@@ -174,7 +174,7 @@ final class PixelView: NSView, NSMenuItemValidation {
         menuTitleRects.removeAll()
         for (i, t) in menuTitles.enumerated() {
             let w = c.textWidth(PixelCanvas.stripMnemonic(t)) + 12
-            let r = IRect(x: x, y: y + 1, w: w, h: 14)
+            let r = IRect(x: x, y: y, w: w, h: 16)  // the bar's full height: no white row above or below
             let open = openMenu == .bar(i)
             if open { c.fill(r, Pal.navy) }
             c.mnemonicText(t, x + 6, y + 2, open ? Pal.white : Pal.black)
@@ -418,10 +418,11 @@ final class PixelView: NSView, NSMenuItemValidation {
         guard let id = openMenu else { return }
         menuEntries = entries(for: id)
         let c = canvas
-        let itemH = 14, sepH = 7, gutter = 16
+        let itemH = 14, sepH = 5, gutter = 16
         let textW = menuEntries.filter { !$0.isSeparator }.map { c.textWidth(PixelCanvas.stripMnemonic($0.title)) }.max() ?? 40
         let w = 1 + gutter + textW + 16 + 1
-        let h = 2 + menuEntries.reduce(0) { $0 + ($1.isSeparator ? sepH : itemH) } + 2
+        // Items run edge to edge inside the 1px frame, so a highlight meets the border with no white strip.
+        let h = 1 + menuEntries.reduce(0) { $0 + ($1.isSeparator ? sepH : itemH) } + 1
         var x: Int, y: Int
         switch id {
         case .control: x = 4; y = 23
@@ -434,11 +435,11 @@ final class PixelView: NSView, NSMenuItemValidation {
         c.frame(r, Pal.black)
         menuRect = r
         menuItemRects = []
-        var cy = y + 2
+        var cy = y + 1
         for (i, e) in menuEntries.enumerated() {
             if e.isSeparator {
                 let sr = IRect(x: x + 1, y: cy, w: w - 2, h: sepH)
-                c.hline(x + 1, x + w - 2, cy + 3, Pal.black)
+                c.hline(x + 1, x + w - 2, cy + 2, Pal.black)
                 menuItemRects.append(sr)
                 cy += sepH
                 continue

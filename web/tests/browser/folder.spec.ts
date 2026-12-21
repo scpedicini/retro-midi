@@ -21,7 +21,7 @@ const point = (page: Page, which: 'icon' | 'window', bx: number, by: number) => 
 /** The middle of song `i`'s icon in the folder window. */
 const song = (page: Page, i: number) => page.evaluate(i => {
   const w = (window as any).retromidi.app.top.folder, col = i % w.cols, row = Math.floor(i / w.cols);
-  return [((w.canvas.width - w.cols * 76) >> 1) + col * 76 + 38, 21 + 6 + row * 66 + 16];
+  return [((w.canvas.width - w.cols * 80) >> 1) + col * 80 + 40, 21 + 6 + row * 66 + 16];
 }, i);
 
 async function dblclick(page: Page, which: 'icon' | 'window', bx: number, by: number) {

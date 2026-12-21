@@ -87,8 +87,18 @@ export function albums(files: Record<string, string>, manifests: Record<string, 
 }
 
 // The site's connect-src permits same-origin fetches but blocks inline data: URLs.
-const files = import.meta.glob<string>('../samples/*/*.{mid,midi,rmi,kar,smf}',
+const files = import.meta.glob<string>(['../samples/*/*.{mid,midi,rmi,kar,smf}', '!../samples/Sample MIDIs/**'],
   { query: '?url&no-inline', import: 'default', eager: true, caseSensitive: false });
-const manifests = import.meta.glob<Manifest>('../samples/*/samples.json', { import: 'default', eager: true });
+const manifests = import.meta.glob<Manifest>(['../samples/*/samples.json', '!../samples/Sample MIDIs/**'],
+  { import: 'default', eager: true });
+
+// Sample MIDIs holds test songs (a long name, two channels, a scale) for pnpm dev and the tests. A
+// build leaves its files out entirely, which takes a lazy glob: an eager one emits them even here.
+if (import.meta.env.DEV) {
+  const dev = import.meta.glob<string>('../samples/Sample MIDIs/*.{mid,midi,rmi,kar,smf}',
+    { query: '?url&no-inline', import: 'default', caseSensitive: false });
+  for (const [path, load] of Object.entries(dev)) files[path] = await load();
+  Object.assign(manifests, import.meta.glob<Manifest>('../samples/Sample MIDIs/samples.json', { import: 'default', eager: true }));
+}
 
 export const SAMPLES = albums(files, manifests);

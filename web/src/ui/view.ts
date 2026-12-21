@@ -139,7 +139,7 @@ export class PixelView {
     this.menuTitleRects = [];
     MENU_TITLES.forEach((t, i) => {
       const w = c.textWidth(stripMnemonic(t)) + 12;
-      const r = new IRect(x, y + 1, w, 14);
+      const r = new IRect(x, y, w, 16); // the bar's full height: no white row above or below
       const open = this.openMenu === i;
       if (open) c.fillRect(r, Pal.navy);
       mnemonicText(c, t, x + 6, y + 2, open ? Pal.white : Pal.black);
@@ -353,11 +353,12 @@ export class PixelView {
     const id = this.openMenu;
     if (id === null) return;
     this.menuEntries = this.entries(id);
-    const c = this.canvas, itemH = 14, sepH = 7, gutter = 16;
+    const c = this.canvas, itemH = 14, sepH = 5, gutter = 16;
     const widths = this.menuEntries.filter(e => !e.separator).map(e => c.textWidth(stripMnemonic(e.title)));
     const textW = widths.length ? Math.max(...widths) : 40;
     const w = 1 + gutter + textW + 16 + 1;
-    const h = 2 + this.menuEntries.reduce((s, e) => s + (e.separator ? sepH : itemH), 0) + 2;
+    // Items run edge to edge inside the 1px frame, so a highlight meets the border with no white strip.
+    const h = 1 + this.menuEntries.reduce((s, e) => s + (e.separator ? sepH : itemH), 0) + 1;
     let x: number, y: number;
     if (id === 'control') { x = 4; y = 23; } else { x = this.menuTitleRects[id]?.x ?? 7; y = 40; }
     x = Math.min(x, LAYOUT_W - 4 - w - 2);
@@ -367,10 +368,10 @@ export class PixelView {
     c.frame(r, Pal.black);
     this.menuRect = r;
     this.menuItemRects = [];
-    let cy = y + 2;
+    let cy = y + 1;
     this.menuEntries.forEach((e, i) => {
       if (e.separator) {
-        c.hline(x + 1, x + w - 2, cy + 3, Pal.black);
+        c.hline(x + 1, x + w - 2, cy + 2, Pal.black);
         this.menuItemRects.push(new IRect(x + 1, cy, w - 2, sepH));
         cy += sepH;
         return;
