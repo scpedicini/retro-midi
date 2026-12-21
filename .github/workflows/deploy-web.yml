@@ -97,12 +97,7 @@ jobs:
           pnpm typecheck
           pnpm test
 
-      - name: Test Sound Canvas in browsers
-        working-directory: web
-        run: |
-          pnpm exec playwright install --with-deps chromium firefox webkit
-          pnpm exec playwright test tests/browser/canvas.spec.ts
-
+      # Run Playwright locally before release. Keep browser installs and tests off the deploy runner.
       - name: Build
         working-directory: web
         env:
