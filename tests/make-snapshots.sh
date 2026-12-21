@@ -1,6 +1,6 @@
 #!/bin/zsh
 # Draws the UI states in tests/fixtures/snapshots/cases.json with the Mac app, at 1x, into
-# tests/fixtures/snapshots/<name>.png. The web version's pixel tests must match them exactly.
+# tests/fixtures/snapshots/<name>.png. The web tests compare against these same captures.
 # Run after changing how the window looks, and commit the result.
 set -euo pipefail
 cd "${0:A:h}/.."

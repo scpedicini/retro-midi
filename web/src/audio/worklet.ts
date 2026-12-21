@@ -1,6 +1,7 @@
 // The audio thread: owns the WASM engines and the current renderer, like AudioOut's render block
 // in Player.swift. Everything here runs on the audio rendering thread.
 import '../core/polyfill';
+import { CanvasStream } from './canvas-stream';
 import createEngines, { type Engines } from '../../engines/dist/engines.mjs';
 import { makeEngine, SOUND_FONT_PATH } from '../core/engines';
 import { MIDIFile } from '../core/midi';
@@ -51,6 +52,7 @@ class RetroMIDIProcessor extends AudioWorkletProcessor {
     const r = this.renderer;
     this.post({
       type: 'status', seq: this.seq, playing: this.playing, hasRenderer: !!r,
+      underruns: r?.engine instanceof CanvasStream ? r.engine.underruns : 0,
       position: r ? r.engine.position : 0, duration: r ? r.engine.duration : 0,
     });
     this.sinceStatus = 0;
@@ -71,10 +73,15 @@ class RetroMIDIProcessor extends AudioWorkletProcessor {
         this.seq = m.seq;
         let error: string | null = null;
         try {
-          const midi = new MIDIFile(m.file);
-          const engine = makeEngine(E, m.profile, midi, midi.smfData(m.mapper), sampleRate, this.hasSoundFont,
-            m.seekLimit);
-          if (m.position > 0.05) engine.seek(m.position);
+          let engine;
+          if (m.stream) {
+            engine = new CanvasStream(m.stream, m.position, m.duration,
+              message => this.post({ type: 'streamError', gen: this.gen, message }));
+          } else {
+            const midi = new MIDIFile(m.file);
+            engine = makeEngine(E, m.profile, midi, midi.smfData(m.mapper), sampleRate, this.hasSoundFont, m.seekLimit);
+            if (m.position > 0.05) engine.seek(m.position);
+          }
           this.swap(new Renderer(E, engine, m.profile, m.gain), m.playing);
           this.gen = m.seq;
           this.rendererLoad = m.seq;
@@ -100,7 +107,9 @@ class RetroMIDIProcessor extends AudioWorkletProcessor {
       case 'seek':
         this.seq = m.seq;
         if (this.renderer) {
-          this.renderer.engine.seek(m.seconds);
+          const engine = this.renderer.engine;
+          if (engine instanceof CanvasStream && m.stream) engine.replace(m.stream, m.seconds);
+          else engine.seek(m.seconds);
           this.gen = m.seq;
           if (m.resume) this.playing = true;
         }

@@ -11,7 +11,7 @@ Needs macOS 14 or later. Tested on Apple Silicon with Swift 6.2.3 (through swift
 tests/smoke.sh          # quick checks on the built app
 ```
 
-The first build takes about a minute. `build.sh` checks for the tools it needs, downloads libADLMIDI and FluidSynth at pinned versions into `ThirdParty/`, builds both as static libraries, builds the app, copies the license texts into it and signs it ad hoc. The app links nothing outside macOS, so the same build runs on any Apple Silicon Mac with macOS 14 or later. If you move the folder, delete `.build/`, `build/`, `ThirdParty/libADLMIDI/build/` and `ThirdParty/fluidsynth/build/` and build again.
+`build.sh` checks for the tools it needs, downloads libADLMIDI, FluidSynth and gearmulator at pinned versions into `ThirdParty/`, builds them as static libraries, builds the app, copies the license texts into it and signs it ad hoc. The app links nothing outside macOS, so the same build runs on any Apple Silicon Mac with macOS 14 or later. If you move the folder, delete `.build/`, `build/`, `ThirdParty/libADLMIDI/build/`, `ThirdParty/fluidsynth/build/` and `ThirdParty/gearmulator/build-mac/` and build again.
 
 Quit RetroMIDI before rebuilding, because the build replaces the app it's running from.
 
@@ -19,20 +19,44 @@ The version comes from git: a `vX.Y.Z` tag on the current commit, or `0.0.0` oth
 
 `tests/smoke.sh` checks that the app links only macOS's own libraries, that its signature verifies, that it draws its window, and that both FM modes render sound from `tests/fixtures/scale.mid`.
 
+Set `RETROMIDI_SC55_ROMS` to a folder or ZIP containing the v1.21 ROM set to enable the
+Sound Canvas smoke checks. The CLI also accepts `--roms`. The app keeps its adopted copy in
+`~/Library/Application Support/RetroMIDI/sc55`. All five SHA-256 digests are checked before
+the process opens its private ROM directory. A replacement has identical verified contents.
+Release CI reads HTTPS sources from `ROLAND_SOURCE`, one per line. A configured list must yield
+a complete set. Both workflows run `scripts/check-no-roms.py` against the unpacked product.
+
 ## How the sound is made
 
-- Windows 3.1: libADLMIDI bank 77 (from `MSADLIB.DRV`), the MS AdLib volume model, OPL2 emulation (MAME, falling back to YMFM, then Nuked).
+- Windows 3.1 uses libADLMIDI bank 77 (from `MSADLIB.DRV`), the MS AdLib volume model and MAME OPL2 emulation. YMFM OPL2 is the fallback.
 - Windows 95: libADLMIDI bank 58 (The Fat Man's Win9x set), the Win9x volume model, Nuked OPL3 emulation.
 - Windows 98: FluidSynth with `gm.sf2` and linear interpolation.
+- Roland Sound Canvas runs the SC-55 v1.21 firmware in 88emu. On Mac, a serial producer fills a
+  44,100-frame queue. Playback begins after 1,024 frames are ready. Each song or seek gets its own queue. A second device boots in the background.
+  On the web, a dedicated worker sends 2,048-frame stereo blocks to the audio worklet. The worklet
+  waits for five blocks before starting and permits up to 44 outstanding blocks. A second worker
+  boots a spare. Each seek gets a new channel so queued audio from the old position cannot play.
+  Rapid restarts reuse the current device after reset and silent pre-roll. Each export boots a private
+  device. Fixed gain is 1.8× after a 5 Hz DC blocker. See [the plan](PLAN-sc55.md) for measurements.
+
+The Mac and web builds share the FM setup in `Sources/CEngines/fm.h`. A single OPL2 in rhythm mode has six melodic voices. Windows 3.1 mode runs four emulated chips for 24 melodic voices, keeping all percussion on the first chip so closed hi-hats cut off open ones and toms retune the same rhythm section. The default MS AdLib allocation reuses released voices for the same instrument. Forcing OffDelay lets old bass notes build up during fast runs in Canyon. A 12 kHz low-pass filter models the card output even when the optional speaker effect is off.
+
+Both builds apply `scripts/adlmidi.patch` to a copy of the pinned source in their build directory. It starts the MAME OPL2 rhythm noise clock. Without it, the Windows 3.1 snare produces a strong 260 Hz tone that doubles in frequency when a closed hi-hat joins it. For bank 77, the patch also corrects 20 instrument pitch offsets, drum mappings, snare and cymbal operators, and the shared rhythm frequencies at startup and after tom hits. The patch hash is part of each library's build cache key.
+
+The Mac smoke test checks both hits in `tests/fixtures/snare.mid` for the unwanted tones. The web tests compare the same fixture with the Mac render. When updating libADLMIDI, check whether upstream has fixed the clock before carrying the patch forward.
 
 ## Command line
 
 ```sh
-RetroMIDI --render 31|95|98 [--speakers] [--mapper auto|base|extended|all] [--sf2 gm.sf2] in.mid out.wav
+RetroMIDI --render 31|95|98|sc [--speakers] [--mapper auto|base|extended|all] [--sf2 gm.sf2] [--roms folder] in.mid out.wav
+RetroMIDI --test-sequencer
+RetroMIDI --test-sc tests/fixtures --roms folder
+RetroMIDI --measure-sc --roms folder in.mid
+RetroMIDI --selftest tests/fixtures/scale.mid --sc --seconds 600 --roms folder
 RetroMIDI --info in.mid         # channel usage and what Auto would pick
 RetroMIDI --level in.mid        # the level measurement, sliced vs. one pass, with timings
 RetroMIDI --selftest in.mid     # drives live playback with the output muted
-RetroMIDI --snapshot out.png [--menu N[:item] | --about] [--scale N] [--profile 31|95|98] [--mapper MODE] [--speakers] [in.mid]
+RetroMIDI --snapshot out.png [--menu N[:item] | --about] [--scale N] [--profile 31|95|98|sc] [--mapper MODE] [--speakers] [in.mid]
 RetroMIDI --glyph-atlas out.txt # the bitmap font, drawn from Geneva (assets/glyphs.txt came from this)
 ```
 
@@ -64,7 +88,7 @@ code as the Mac app, compiled to WebAssembly; `scripts/fetch-deps.sh` fetches th
 ```sh
 cd web && pnpm install
 pnpm exec playwright install    # once: the browsers for the browser tests
-pnpm engines                    # compiles the engines to web/engines/dist/engines.{mjs,wasm}
+pnpm engines                    # compiles the engines to web/engines/dist/
 pnpm dev                        # http://localhost:7722, or from another device the https address it prints
 pnpm typecheck && pnpm test     # unit tests, including byte-for-byte parity with the Mac app
 pnpm test:browser               # Chromium, Firefox and WebKit
@@ -74,6 +98,30 @@ pnpm test:browser               # Chromium, Firefox and WebKit
 sent to HTTPS, which audio needs off localhost (a self-signed certificate; the browser warns once per
 device). Behind it, Vite itself listens on 7725 on this computer only. The browser tests use 7723.
 
+For Windows 98, **File > Locate GM.SF2** saves a copy in that browser for the current origin.
+Changing the protocol, host or port gives you separate storage. To test the automatic download,
+use a fresh browser profile and set `GM_SOURCE` in the Git-ignored `web/.env.development.local`.
+Use one direct HTTPS URL per line inside a single pair of quotes, in preference order.
+The browser must be able to read the file from localhost (CORS), and its SHA-256 must match
+`tests/fixtures/golden.json`. The URLs are visible to the browser, so keep credentials out of them.
+
+`pnpm dev` reads that file. An explicit `GM_SOURCE` in the environment takes precedence.
+The production build gets its list from the `GM_SOURCE` GitHub Actions secret. Without sources
+or a saved copy, Windows 98 prompts for the file. Keep the sound bank out of `web/public`.
+
+For Sound Canvas, set `ROLAND_SOURCE` the same way, using direct HTTPS URLs to ZIPs.
+The web build embeds the list. Every source must allow cross-origin requests and its host and
+redirects must be allowed by the site's `connect-src` policy. The deploy tests a configured list
+and requires at least one working source. The browser verifies all five hashes against
+`Sources/RetroMIDI/SoundCanvasROMs.swift` before caching the files in IndexedDB.
+If the download fails, **File > Locate Sound Canvas ROMs…** accepts a ZIP or all five files.
+Keep ROMs outside the site and source tree.
+
+Set `RETROMIDI_SC55_ROMS` to an absolute path to a ZIP for the full browser and unit tests.
+The unit tests also accept a directory. To refresh `tests/fixtures/golden-sc55.json`, build the
+Mac app and run `python3 tests/make-sc55-golden.py` from the repository root. It renders the
+fixtures with the speaker effect both off and on and stores hashes of the PCM.
+
 The parity tests compare against `tests/fixtures/golden.json`, the SHA-256s of the Mac app's
 renders of `tests/fixtures/*.mid`. After a change that's meant to change the sound, run
 `tests/make-golden.sh [gm.sf2]` and commit the new file (without a sound font it keeps the Windows 98
@@ -81,14 +129,47 @@ entries already there). With `RETROMIDI_SF2=/path/to/gm.sf2` the
 tests also check Windows 98. To compare a real song with a Mac render, use
 `node engines/parity.mjs 31 in.mid mac.wav [gm.sf2]` with `RetroMIDI --render 31 --mapper all in.mid mac.wav`.
 
-The pixel tests compare the web window with the Mac app's drawing of the states in
-`tests/fixtures/snapshots/cases.json`. After changing how the window looks, run `tests/make-snapshots.sh`
-and commit the PNGs. Text is drawn from `assets/glyphs.txt` on both platforms; edit it (or regenerate it
+The web pixel tests compare all four modes against the Mac captures in
+`tests/fixtures/snapshots/`. After changing the window, run `tests/make-snapshots.sh` and commit
+the updated PNGs. The browser tests cover the extra web File menu items separately.
+Text is drawn from `assets/glyphs.txt` on both platforms; edit it (or regenerate it
 with `--glyph-atlas`, which draws from Geneva) to change a character.
 
 `PW_BASE_URL=http://localhost:PORT pnpm test:browser` runs the browser tests (all but the pixel tests,
 which need the dev server) against a build served some other way, such as `web/dist` behind the
 production Caddy block. Use localhost or HTTPS: browsers only allow audio worklets on a secure origin.
+
+### Adding albums to the web desktop
+
+Drag a folder of MIDI files into `web/samples/`. Each folder with songs gets a desktop icon
+named after the folder. Keep the songs directly inside it, one level below `web/samples/`.
+For example, `web/samples/Night Drive/01 Intro.mid` and `web/samples/Night Drive/02 City Lights.mid`
+appear together in **Night Drive**. Remove the whole `Sample MIDIs` folder to retire the examples.
+The files go into the web build and become public when deployed. Dropping a file onto the running
+player only plays it locally.
+
+The player accepts .mid, .midi, .rmi, .kar and .smf files. It sorts filenames in natural order
+(2 before 10). For a different order, folder title or per-song hardware settings, add an optional
+`samples.json` next to the songs. See [the example](../web/samples/Sample%20MIDIs/samples.json)
+and [the supported settings](../web/src/samples.ts). Listed filenames must match exactly.
+Unlisted tracks follow the listed ones and use the player's current settings.
+
+A text file next to the songs (.nfo, .txt or .diz) appears after them and opens in Notepad when
+double-clicked. Save it as UTF-8 and keep to the characters of IBM code page 437 (letters, the
+shade and block characters, line drawing), at most 80 columns wide: Notepad draws it in an 8x16
+DOS font (`web/src/ui/unscii-16.hex`) and shows "?" for anything else. The unit tests check every
+bundled text file for both. The file goes into the page's script, so keep it small.
+
+Every window is drawn at the player's scale, so a phone has room for about 40 columns, not 80.
+To keep a text file readable there, add a narrower layout of it with a number before the
+extension: `RELEASE.36.NFO` beside `RELEASE.NFO`. It gets no icon of its own. Notepad shows the
+widest layout that fits its window without scrolling sideways, centred, and swaps when the window
+changes (a phone turned sideways, Maximize). Keep a narrow layout to 36 columns, which fits a
+320-pixel-wide phone; 76 columns fit an iPhone held sideways.
+
+The caption uses the sequence name in the first MIDI track, falling back to the filename.
+For credits, add text events such as `Composer: Shaun Pedicini`, `Author: ...` or `Artist: ...`
+at the start of that track. **File → File Info** shows those credits and any copyright notice.
 
 ### Deploying the website
 
@@ -100,8 +181,8 @@ The site is https://retromidi.specr.net, served as static files by Caddy on our 
 git push origin main:prod
 ```
 
-`.github/workflows/deploy-web.yml` then compiles the engines, runs the type check and unit tests
-(including the parity tests), builds `web/dist` and checks that every file the page and scripts refer
+`.github/workflows/deploy-web.yml` then compiles the engines, runs the type check, unit tests,
+PCM comparisons and Sound Canvas browser tests, builds `web/dist` and checks that every file the page and scripts refer
 to is there. It copies the build to the server as a new release, along with the previous release's
 scripts (for pages opened just before the switch), and switches the site to it in one step, keeping
 the release before it. It deploys only if the commit is still the tip of `prod`, so re-running an old
@@ -122,7 +203,7 @@ To roll back, push an older commit that has the web version and this workflow:
 
 - If dropping channels joins two event gaps into one longer than 268 million ticks, the rewritten file is invalid. No real file has a gap that size.
 
-- The web version builds its synth inside the audio thread, which takes 10 to 35 ms for ordinary files
+- The web version builds the Windows synths inside the audio thread, which takes 10 to 35 ms for ordinary files
   but longer for very large ones (around 1 MB of MIDI). The audio can stutter for a moment when such a
   file is loaded or the hardware is switched. The FM seek limit is already worked out in a worker for
   this reason; the rest would need the engine built off the audio thread and handed over.

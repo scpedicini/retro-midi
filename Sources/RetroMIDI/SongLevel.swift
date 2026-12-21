@@ -12,7 +12,8 @@ enum SongLevel {
     static let ceiling: Float = 0.8   // about -2 dBFS
 
     static func gain(for profile: Profile, peak: Float) -> Float {
-        peak * profile.maxGain > ceiling ? ceiling / peak : profile.maxGain
+        if case let .fixed(gain) = profile.level { return gain }
+        return peak * profile.maxGain > ceiling ? ceiling / peak : profile.maxGain
     }
 
     // The song is measured in slices, one per core. A slice starts its engine a little early

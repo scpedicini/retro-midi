@@ -62,7 +62,7 @@ struct MIDIFile {
     let tracks: [[Event]]
     let smf: Data                      // the plain SMF bytes (unwrapped from RIFF RMID if needed)
     private(set) var noteCounts = [Int](repeating: 0, count: 16)
-    private var tempos: [(tick: Int, usPerQuarter: Double)] = []
+    private(set) var tempos: [(tick: Int, usPerQuarter: Double)] = []
     private(set) var lastTick = 0
 
     init(data raw: Data) throws {
@@ -175,14 +175,14 @@ struct MIDIFile {
 
     // MARK: Timing
 
-    private var smpteSecondsPerTick: Double? {
+    var smpteSecondsPerTick: Double? {
         guard division & 0x8000 != 0 else { return nil }
         let fps = Double(-Int(Int8(bitPattern: UInt8(division >> 8))))
         let tpf = Double(division & 0xFF)
         return fps > 0 && tpf > 0 ? 1.0 / (fps * tpf) : 1.0 / 1000
     }
 
-    private var ticksPerQuarter: Double { Double(max(1, Int(division & 0x7FFF))) }
+    var ticksPerQuarter: Double { Double(max(1, Int(division & 0x7FFF))) }
 
     func seconds(atTick t: Int) -> Double {
         if let spt = smpteSecondsPerTick { return Double(t) * spt }

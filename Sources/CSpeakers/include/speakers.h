@@ -2,6 +2,7 @@
 // the same samples. See speakers.c.
 #ifndef RETROMIDI_SPEAKERS_H
 #define RETROMIDI_SPEAKERS_H
+#include "canvas.h"
 
 typedef struct { float b0, b1, b2, a1, a2, z1, z2; } rm_biquad;
 typedef struct { rm_biquad left[6], right[6]; } rm_speakers;

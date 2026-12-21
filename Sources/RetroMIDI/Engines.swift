@@ -10,13 +10,17 @@ enum EngineError: Error, CustomStringConvertible {
 
 /// The three sound setups. Each one names the real hardware and driver data it reproduces.
 enum Profile: Int, CaseIterable {
-    case win31 = 0, win95, win98
+    case win31 = 0, win95, win98, soundCanvas
+
+    enum Level: Equatable { case measured, fixed(Float) }
+    var level: Level { self == .soundCanvas ? .fixed(maxGain) : .measured }
 
     var radioLabel: String {
         switch self {
         case .win31: return "Windows 3.1 - Sound Blaster (OPL2 FM)"
         case .win95: return "Windows 95 - Sound Blaster 16 (OPL3 FM)"
         case .win98: return "Windows 98/XP - GS Wavetable SW Synth"
+        case .soundCanvas: return "Roland Sound Canvas"
         }
     }
 
@@ -25,6 +29,7 @@ enum Profile: Int, CaseIterable {
         case .win31: return "Win31 OPL2"
         case .win95: return "Win95 OPL3"
         case .win98: return "Win98 GS"
+        case .soundCanvas: return "Roland Sound Canvas"
         }
     }
 
@@ -33,6 +38,7 @@ enum Profile: Int, CaseIterable {
         case .win31: return "Sound Blaster 2.0 / Yamaha YM3812 (OPL2)"
         case .win95: return "Sound Blaster 16 / Yamaha YMF262 (OPL3)"
         case .win98: return "Microsoft GS Wavetable SW Synth"
+        case .soundCanvas: return "Roland Sound Canvas"
         }
     }
 
@@ -41,6 +47,7 @@ enum Profile: Int, CaseIterable {
         case .win31: return "MSADLIB.DRV patches, mono"
         case .win95: return "Win9x FM driver patches (Fat Man)"
         case .win98: return "Roland GS samples (GM.DLS)"
+        case .soundCanvas: return "Original Roland ROMs (emulated)"
         }
     }
 
@@ -51,6 +58,7 @@ enum Profile: Int, CaseIterable {
         case .win31: return 6.0
         case .win95: return 2.2
         case .win98: return 1.1
+        case .soundCanvas: return 1.8
         }
     }
 
@@ -62,7 +70,14 @@ enum Profile: Int, CaseIterable {
     private static let setupLock = NSLock()
     private static var warmedUp: Set<Profile> = []
 
-    func makeEngine(midi: MIDIFile, smf: Data, sampleRate: Double) throws -> SynthEngine {
+    func makeEngine(midi: MIDIFile, smf: @autoclosure () -> Data, sampleRate: Double,
+                    mapper: MapperMode = .auto, live: Bool = false) throws -> SynthEngine {
+        if self == .soundCanvas {
+            let score = try CanvasScore(midi, mapper: midi.resolve(mapper, for: self))
+            if live { return SoundCanvasEngine(score: score) }
+            return try CanvasRenderer(score: score, device: CanvasDevice())
+        }
+        let smf = smf()
         Self.setupLock.lock()
         if Self.warmedUp.contains(self) {
             Self.setupLock.unlock()
@@ -76,16 +91,9 @@ enum Profile: Int, CaseIterable {
 
     private func buildEngine(midi: MIDIFile, smf: Data, sampleRate: Double) throws -> SynthEngine {
         switch self {
-        case .win31:
-            return try ADLEngine(smf: smf, bank: 77,   // "WOPL (MS-AdLib, Windows 3.x)", from msadlib.drv
-                                 volumeModel: Int32(ADLMIDI_VolumeModel_MS_ADLIB.rawValue),
-                                 emulators: [ADLMIDI_EMU_MAME_OPL2, ADLMIDI_EMU_YMFM_OPL2, ADLMIDI_EMU_NUKED],
-                                 sampleRate: sampleRate)
-        case .win95:
-            return try ADLEngine(smf: smf, bank: 58,   // "WOPL (The Fat Man 2op set; Win9x)"
-                                 volumeModel: Int32(ADLMIDI_VolumeModel_9X.rawValue),
-                                 emulators: [ADLMIDI_EMU_NUKED, ADLMIDI_EMU_YMFM_OPL3, ADLMIDI_EMU_DOSBOX],
-                                 sampleRate: sampleRate)
+        case .soundCanvas: preconditionFailure("Uses its own device")
+        case .win31, .win95:
+            return try ADLEngine(smf: smf, win31: self == .win31, sampleRate: sampleRate)
         case .win98:
             guard let sf = SoundFontLocator.path else {
                 throw EngineError.failed("Windows 98 mode needs GM.SF2: use File > Locate GM.SF2...")
@@ -152,6 +160,11 @@ protocol SynthEngine: AnyObject {
     /// 0 means the song (including its release tail) is over.
     func render(_ left: UnsafeMutablePointer<Float>, _ right: UnsafeMutablePointer<Float>, frames: Int) -> Int
     func seek(to seconds: Double)
+    func setPlaying(_ playing: Bool)
+}
+
+extension SynthEngine {
+    func setPlaying(_ playing: Bool) {}
 }
 
 // MARK: - OPL FM through libADLMIDI
@@ -163,22 +176,15 @@ final class ADLEngine: SynthEngine {
     private var lastSeekable: Double = 0
     private var pendingSeek: Double?   // applied on the audio thread at the start of the next block
 
-    init(smf: Data, bank: Int32, volumeModel: Int32, emulators: [ADL_Emulator], sampleRate: Double) throws {
-        guard let dev = adl_init(Int(sampleRate)) else { throw EngineError.failed("libADLMIDI failed to start") }
-        // `device` is assigned only once setup has succeeded: a throw after full initialization
-        // would run deinit and close the device a second time.
-        // Use the first emulator this build of libADLMIDI has.
-        _ = emulators.first { adl_switchEmulator(dev, Int32($0.rawValue)) == 0 }
-        adl_setNumChips(dev, 1)
-        if adl_setBank(dev, bank) != 0 {
-            let msg = String(cString: adl_errorInfo(dev))
-            adl_close(dev)
-            throw EngineError.failed("FM bank \(bank): \(msg)")
+    private let win31: Bool
+    private var filter: RMCardFilter
+
+    init(smf: Data, win31: Bool, sampleRate: Double) throws {
+        self.win31 = win31
+        filter = rm_card_filter(Int32(sampleRate))
+        guard let dev = rm_fm_new(Int32(sampleRate), win31 ? 1 : 0) else {
+            throw EngineError.failed(win31 ? "Could not start Windows 3.1 OPL2 playback" : "Could not start Windows 95 FM playback")
         }
-        adl_setNumFourOpsChn(dev, 0)
-        adl_setVolumeRangeModel(dev, volumeModel)
-        adl_setSoftPanEnabled(dev, 0)
-        adl_setLoopEnabled(dev, 0)
         let rc = smf.withUnsafeBytes { adl_openData(dev, $0.baseAddress, UInt($0.count)) }
         if rc != 0 {
             let msg = String(cString: adl_errorInfo(dev))
@@ -219,6 +225,8 @@ final class ADLEngine: SynthEngine {
             // Seeking replays events up to the target but keeps programs set later in the song,
             // so a seek back to the start would play its first notes with the wrong instruments.
             adl_reset(device)
+            filter.left = 0
+            filter.right = 0
             adl_positionSeek(device, target)
             pendingSeek = nil
         }
@@ -229,6 +237,7 @@ final class ADLEngine: SynthEngine {
             }
         }
         let produced = max(0, Int(samples) / 2)
+        if win31 { rm_card_process(&filter, left, right, Int32(produced)) }
         if produced < frames && adl_atEnd(device) != 0 { ended = produced == 0 }
         return produced
     }

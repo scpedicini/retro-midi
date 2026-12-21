@@ -1,0 +1,71 @@
+import { readFileSync, statSync } from 'node:fs';
+import { expect, test, type Page } from '@playwright/test';
+import { dropFixture, openApp, repo } from './helpers';
+
+const source = '**/test-roland.zip';
+const path = process.env.RETROMIDI_SC55_ROMS;
+const archive = path && statSync(path).isFile() ? readFileSync(path) : null;
+const golden = JSON.parse(readFileSync(repo('tests/fixtures/golden-sc55.json'), 'utf8'));
+
+const look = (page: Page) => page.evaluate(() => {
+  const { model, app } = (window as any).retromidi;
+  return { profile: model.profile, ready: !!model.out.canvas, playing: model.out.loadedProfile,
+    dialog: app.dialog?.d.kind ?? null, position: model.position, state: model.state };
+});
+
+test('a missing set keeps the previous hardware and offers a local import', async ({ page }) => {
+  await page.route(source, route => route.fulfill({ status: 404 }));
+  await openApp(page);
+  await page.keyboard.press('2');
+  await page.keyboard.press('4');
+  await expect.poll(() => look(page)).toMatchObject({ dialog: 'MessageBox', profile: 1, ready: false });
+  const choose = async (buffer: Buffer) => {
+    const chooser = page.waitForEvent('filechooser');
+    await page.keyboard.press('Enter');
+    await (await chooser).setFiles({ name: 'roms.zip', mimeType: 'application/zip', buffer });
+  };
+  await choose(Buffer.from('bad archive'));
+  await expect.poll(() => look(page)).toMatchObject({ dialog: 'MessageBox', profile: 1, ready: false });
+  if (archive) {
+    await choose(archive);
+    await expect.poll(() => look(page), { timeout: 30000 }).toMatchObject({ dialog: null, profile: 3, ready: true });
+  }
+});
+
+test('Sound Canvas downloads once, exports on a fresh worker, seeks and switches mid-song', async ({ page }) => {
+  test.skip(!archive, 'set RETROMIDI_SC55_ROMS to the v1.21 ZIP');
+  let requests = 0;
+  await page.route(source, route => { requests++; return route.fulfill({ body: archive! }); });
+  await openApp(page);
+  await page.keyboard.press('4');
+  await expect.poll(() => look(page), { timeout: 30000 }).toMatchObject({ profile: 3, ready: true });
+  await dropFixture(page, 'dual.mid');
+  await expect.poll(() => look(page), { timeout: 30000 }).toMatchObject({ playing: 3 });
+  const digest = await page.evaluate(async () => {
+    const m = (window as any).retromidi.model;
+    const wav = await m.export(() => {});
+    const hash = await crypto.subtle.digest('SHA-256', wav.subarray(44));
+    return Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('');
+  });
+  expect(digest).toBe(golden['dual.mid|direct']);
+  await page.reload();
+  await page.waitForSelector('body[data-ready="true"]', { state: 'attached' });
+  await page.evaluate(() => (window as any).retromidi.model.out.setMuted(true));
+  await page.keyboard.press('4');
+  await expect.poll(() => look(page), { timeout: 30000 }).toMatchObject({ profile: 3, ready: true });
+  expect(requests).toBe(1);
+  await dropFixture(page, 'scale.mid');
+  await expect.poll(async () => (await look(page)).position, { timeout: 30000 }).toBeGreaterThan(0.05);
+  await page.evaluate(() => {
+    const m = (window as any).retromidi.model;
+    m.pause();
+    m.seek(1);
+    m.seek(0.5);
+    m.play();
+  });
+  await expect.poll(async () => (await look(page)).position, { timeout: 30000 }).toBeGreaterThan(0.55);
+  await page.keyboard.press('2');
+  await expect.poll(() => look(page), { timeout: 30000 }).toMatchObject({ state: 'playing', playing: 1 });
+  await page.keyboard.press('4');
+  await expect.poll(() => look(page)).toMatchObject({ state: 'playing', playing: 3 });
+});

@@ -50,9 +50,11 @@ final class AboutView: NSView {
         ("Windows 3.1: Yamaha OPL2 FM with the MSADLIB.DRV instrument patches.", false),
         ("Windows 95: Yamaha OPL3 FM with the Win9x FM driver patches.", false),
         ("Windows 98/XP: Microsoft GS Wavetable samples (GM.DLS).", false),
+        ("Roland Sound Canvas: original SC-55 ROMs.", false),
         ("-", false),
         ("FM synthesis: libADLMIDI by Wohlstand", false),
         ("Sample playback: FluidSynth", false),
+        ("88emu (gearmulator) by The Usual Suspects, with Nuked-SC55 by nukeykt", false),
         ("", false),
         ("Free software under the GNU GPL version 3. Source code and licenses: github.com/scpedicini/retro-midi", false),
     ] }

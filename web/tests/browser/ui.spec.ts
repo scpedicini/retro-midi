@@ -143,6 +143,38 @@ test('minimize to an icon and restore; maximize to 3x', async ({ page }) => {
   expect((await state(page)).scale).toBe(2);
 });
 
+test('Minimize leaves the song playing; File > Exit and Close minimize and stop it', async ({ page }) => {
+  await dropFixture(page, 'dual.mid');
+  await expect.poll(async () => (await state(page)).state).toBe('playing');
+  const restore = async () => {
+    const icon = await at(page, 36, 16, 'icon');
+    await page.mouse.dblclick(icon.x, icon.y);
+    expect((await state(page)).minimized).toBe(false);
+  };
+  await clickAt(page, 282, 9); // the minimize button
+  expect(await state(page)).toMatchObject({ minimized: true, state: 'playing' });
+  await restore();
+
+  await page.keyboard.press('Alt+f');
+  await page.keyboard.press('x'); // Exit
+  expect(await state(page)).toMatchObject({ minimized: true, state: 'stopped' });
+  await restore();
+  await page.keyboard.press(' ');
+  expect((await state(page)).state).toBe('playing');
+  await page.keyboard.press('Alt+ ');
+  await page.keyboard.press('c'); // the control menu's Close
+  expect(await state(page)).toMatchObject({ minimized: true, state: 'stopped' });
+  await restore();
+  await page.keyboard.press(' ');
+  await page.keyboard.press('Alt+ ');
+  await page.keyboard.press('n'); // its Minimize
+  expect(await state(page)).toMatchObject({ minimized: true, state: 'playing' });
+  await restore();
+  const box = await at(page, 9, 9);
+  await page.mouse.dblclick(box.x, box.y); // double-clicking the control box closes, as in Windows
+  expect(await state(page)).toMatchObject({ minimized: true, state: 'stopped' });
+});
+
 test('a sound font dropped on the Windows 98 prompt is taken; Ctrl+period stops', async ({ page }) => {
   await dropFixture(page, 'dual.mid');
   await expect.poll(async () => (await state(page)).state).toBe('playing');

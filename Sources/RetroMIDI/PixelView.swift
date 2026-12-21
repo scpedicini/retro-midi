@@ -25,8 +25,8 @@ struct MenuEntry {
 /// The whole window, drawn as a Windows 3.1-style pixel bitmap and scaled up without smoothing.
 /// Menus are drawn into the same bitmap, so they look and behave like Windows 3.1 menus.
 final class PixelView: NSView, NSMenuItemValidation {
-    /// Layout coordinates are 320x257; the bitmap drops the outer 4px, leaving a 1px black edge.
-    static let layoutW = 320, layoutH = 257, inset = 4
+    /// Layout coordinates are 320x273; the bitmap drops the outer 4px, leaving a 1px black edge.
+    static let layoutW = 320, layoutH = 273, inset = 4
     static let W = layoutW - 2 * inset, H = layoutH - 2 * inset
     static let midiExtensions: Set<String> = ["mid", "midi", "rmi", "kar", "smf"]
 
@@ -174,7 +174,7 @@ final class PixelView: NSView, NSMenuItemValidation {
         menuTitleRects.removeAll()
         for (i, t) in menuTitles.enumerated() {
             let w = c.textWidth(PixelCanvas.stripMnemonic(t)) + 12
-            let r = IRect(x: x, y: y + 1, w: w, h: 14)
+            let r = IRect(x: x, y: y, w: w, h: 16)  // the bar's full height: no white row above or below
             let open = openMenu == .bar(i)
             if open { c.fill(r, Pal.navy) }
             c.mnemonicText(t, x + 6, y + 2, open ? Pal.white : Pal.black)
@@ -265,7 +265,7 @@ final class PixelView: NSView, NSMenuItemValidation {
 
     private func drawHardwareGroup() {
         let c = canvas, W = Self.layoutW
-        let top = 171, bottom = 229
+        let top = 171, bottom = 245
         let gx0 = 13, gx1 = W - 14
         c.hline(gx0, gx1, top, Pal.black)
         c.hline(gx0, gx1, bottom, Pal.black)
@@ -284,7 +284,7 @@ final class PixelView: NSView, NSMenuItemValidation {
 
     private func drawStatusBar() {
         let c = canvas, W = Self.layoutW
-        let y = 236
+        let y = 252
         c.hline(5, W - 6, y, Pal.black)
         c.text(fit(model.statusText ?? hint, maxWidth: W - 20), 10, y + 3, Pal.black)
     }
@@ -292,7 +292,7 @@ final class PixelView: NSView, NSMenuItemValidation {
     private var hint: String {
         switch model.state {
         case .empty: return "Drag a MIDI file onto this window, or File > Open."
-        case .playing: return "Playing.  Space = pause, 1/2/3 = hardware, S = speakers"
+        case .playing: return "Playing.  Space = pause, 1/2/3/4 = hardware, S = speakers"
         case .paused: return "Paused.  Space = play"
         case .stopped: return "Stopped.  Space = play"
         }
@@ -334,11 +334,7 @@ final class PixelView: NSView, NSMenuItemValidation {
     }
 
     private func fit(_ s: String, maxWidth: Int, bold: Bool = false) -> String {
-        func width(_ t: String) -> Int { canvas.textWidth(t, bold: bold) }
-        if width(s) <= maxWidth { return s }
-        var t = s
-        while !t.isEmpty && width(t + "...") > maxWidth { t.removeLast() }
-        return t + "..."
+        canvas.fitted(s, maxWidth: maxWidth, bold: bold)
     }
 
     private func clock(_ s: Double) -> String {
@@ -365,6 +361,7 @@ final class PixelView: NSView, NSMenuItemValidation {
                 MenuEntry(title: "&Export WAV...", enabled: m.midi != nil, action: { [weak self] in self?.exportWAV(nil) }),
                 .separator,
                 MenuEntry(title: "&Locate GM.SF2...", action: { [weak self] in self?.locateSoundFont(nil) }),
+                MenuEntry(title: "Locate Sound Canvas &ROMs...", action: { [weak self] in self?.locateCanvas(nil) }),
                 .separator,
                 MenuEntry(title: "E&xit", action: { NSApp.terminate(nil) }),
             ]
@@ -421,10 +418,11 @@ final class PixelView: NSView, NSMenuItemValidation {
         guard let id = openMenu else { return }
         menuEntries = entries(for: id)
         let c = canvas
-        let itemH = 14, sepH = 7, gutter = 16
+        let itemH = 14, sepH = 5, gutter = 16
         let textW = menuEntries.filter { !$0.isSeparator }.map { c.textWidth(PixelCanvas.stripMnemonic($0.title)) }.max() ?? 40
         let w = 1 + gutter + textW + 16 + 1
-        let h = 2 + menuEntries.reduce(0) { $0 + ($1.isSeparator ? sepH : itemH) } + 2
+        // Items run edge to edge inside the 1px frame, so a highlight meets the border with no white strip.
+        let h = 1 + menuEntries.reduce(0) { $0 + ($1.isSeparator ? sepH : itemH) } + 1
         var x: Int, y: Int
         switch id {
         case .control: x = 4; y = 23
@@ -437,11 +435,11 @@ final class PixelView: NSView, NSMenuItemValidation {
         c.frame(r, Pal.black)
         menuRect = r
         menuItemRects = []
-        var cy = y + 2
+        var cy = y + 1
         for (i, e) in menuEntries.enumerated() {
             if e.isSeparator {
                 let sr = IRect(x: x + 1, y: cy, w: w - 2, h: sepH)
-                c.hline(x + 1, x + w - 2, cy + 3, Pal.black)
+                c.hline(x + 1, x + w - 2, cy + 2, Pal.black)
                 menuItemRects.append(sr)
                 cy += sepH
                 continue
@@ -654,6 +652,7 @@ final class PixelView: NSView, NSMenuItemValidation {
         case "1": chooseProfile(.win31)
         case "2": chooseProfile(.win95)
         case "3": chooseProfile(.win98)
+        case "4": chooseProfile(.soundCanvas)
         case "s": model.setCheapSpeakers(!model.cheapSpeakers)
         default:
             switch e.keyCode {
@@ -716,8 +715,45 @@ final class PixelView: NSView, NSMenuItemValidation {
         }
     }
 
+    @objc func locateCanvas(_ sender: Any?) {
+        let panel = NSOpenPanel()
+        panel.message = "Select the Roland SC-55 v1.21 ZIP, a folder, or all five ROM files. RetroMIDI keeps a verified copy."
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = true
+        guard panel.runModal() == .OK else { return }
+        let urls = panel.urls
+        let selectAfterImport = sender is Profile
+        let previous = model.profile
+        model.flash("Checking Sound Canvas ROMs...", seconds: 120)
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Result { try SoundCanvasROMs.adopt(urls) }
+            DispatchQueue.main.async {
+                switch result {
+                case .success:
+                    self.model.flash("Sound Canvas ROMs verified")
+                    if selectAfterImport && self.model.profile == previous {
+                        self.model.setProfile(.soundCanvas)
+                    }
+                    SoundCanvasService.shared.warm { error in
+                        if let error { self.model.flash(String(describing: error), seconds: 8) }
+                    }
+                case .failure(let error):
+                    let alert = NSAlert()
+                    alert.messageText = "Could not install Sound Canvas ROMs"
+                    alert.informativeText = String(describing: error)
+                    self.model.flash("Sound Canvas ROM import failed")
+                    alert.runModal()
+                }
+            }
+        }
+    }
+
     /// Switches hardware. Picking Windows 98 without a sound font asks for one straight away.
     func chooseProfile(_ p: Profile) {
+        if p == .soundCanvas && !SoundCanvasROMs.installed {
+            locateCanvas(p)
+            return
+        }
         model.setProfile(p)
         if p == .win98 && SoundFontLocator.path == nil {
             DispatchQueue.main.async { [weak self] in self?.askForSoundFont() }

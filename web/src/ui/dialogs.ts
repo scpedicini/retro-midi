@@ -1,12 +1,13 @@
 // Windows 3.1-style modal dialogs drawn in the same pixels as the main window: the About box
 // (port of AboutDialog.swift), a message box with up to three buttons, and a progress box.
+import type { MIDIFile } from '../core/midi';
 import { IRect, Pal, PixelCanvas } from './canvas';
-import { appIcon, button, caption, controlBox, mnemonic, wrap } from './widgets';
+import { appIcon, button, caption, controlBox, mnemonic, twoLines, wrap } from './widgets';
 
 /** A dialog the page shows over the window. Coordinates are in the dialog's bitmap. */
 export interface Dialog {
   /** Which dialog this is, by a name that survives minification (the tests read it). */
-  readonly kind: 'AboutDialog' | 'MessageBox' | 'ProgressDialog';
+  readonly kind: 'AboutDialog' | 'FileInfoDialog' | 'MessageBox' | 'ProgressDialog';
   readonly canvas: PixelCanvas;
   /** What it says, for screen readers. */
   readonly text: string;
@@ -36,9 +37,11 @@ export function aboutContent(version: string): [string, boolean][] {
     ['Windows 3.1: Yamaha OPL2 FM with the MSADLIB.DRV instrument patches.', false],
     ['Windows 95: Yamaha OPL3 FM with the Win9x FM driver patches.', false],
     ['Windows 98/XP: Microsoft GS Wavetable samples (GM.DLS).', false],
+    ['Roland Sound Canvas: original SC-55 ROMs.', false],
     ['-', false],
     ['FM synthesis: libADLMIDI by Wohlstand', false],
     ['Sample playback: FluidSynth', false],
+    ['88emu (gearmulator) by The Usual Suspects, with Nuked-SC55 by nukeykt', false],
     ['', false],
     ['Free software under the GNU GPL version 3. Source code and licenses: github.com/scpedicini/retro-midi', false],
   ];
@@ -166,6 +169,48 @@ export class AboutDialog extends PixelDialog {
   keyDown(key: string): boolean {
     if (key === ' ' || key === 'o') { this.onClose(0); return true; } // Space and O also close it, as on the Mac
     return super.keyDown(key);
+  }
+}
+
+export class FileInfoDialog extends PixelDialog {
+  readonly kind = 'FileInfoDialog';
+  readonly canvas: PixelCanvas;
+  private rows: { label: string; lines: string[] }[] = [];
+
+  constructor(file: string, midi: MIDIFile) {
+    super();
+    const probe = new PixelCanvas(1, 1), w = 304;
+    const add = (label: string, value?: string) => {
+      if (!value) return;
+      this.words.push(`${label}: ${value}`);
+      this.rows.push({ label, lines: twoLines(probe, value, w - 86) });
+    };
+    const info = midi.metadata;
+    add('File', file);
+    add('Title', info.title);
+    add('Composer', info.composer);
+    add('Author', info.author);
+    add('Artist', info.artist);
+    add('Copyright', info.copyright);
+    const n = midi.tracks.length;
+    add('Format', `MIDI type ${midi.format}, ${n} ${n === 1 ? 'track' : 'tracks'}`);
+    const h = 74 + this.rows.reduce((sum, row) => sum + row.lines.length * 12 + 4, 0);
+    this.canvas = new PixelCanvas(w, h);
+    this.buttons = [{ label: 'OK', rect: new IRect((w - 64) >> 1, h - 34, 64, 24) }];
+  }
+
+  render(active: boolean) {
+    this.drawFrame('File Info', active);
+    let y = 31;
+    for (const { label, lines } of this.rows) {
+      this.canvas.text(label + ':', 12, y, Pal.black, true);
+      for (const line of lines) {
+        this.canvas.text(line, 74, y, Pal.black);
+        y += 12;
+      }
+      y += 4;
+    }
+    this.drawButtons();
   }
 }
 

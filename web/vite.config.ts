@@ -1,10 +1,11 @@
+import { resolve } from "node:path";
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import http from 'node:http';
 import net, { type AddressInfo } from 'node:net';
 import os from 'node:os';
 import basicSsl from '@vitejs/plugin-basic-ssl';
-import type { Plugin } from 'vite';
+import { loadEnv, type Plugin } from 'vite';
 import { defineConfig } from 'vitest/config';
 
 // pnpm dev (SSL=1): one address that works however it's opened. Port 7722 takes both HTTP and HTTPS
@@ -42,7 +43,8 @@ function frontDoor(): Plugin {
           client.on('close', () => inner.destroy());
         });
       });
-      door.listen(DEV_PORT);
+      // On a .env change Vite configures the replacement before it closes the old listener.
+      vite.once('listening', () => door.listen(DEV_PORT));
       vite.on('close', () => { door.close(); plain.close(); });
       server.printUrls = () => {
         const lan = Object.values(os.networkInterfaces()).flat()
@@ -74,8 +76,11 @@ function soundFontHash(): string | null {
  *  from a secret). https:// URLs only (a /path for the tests); other lines are skipped, named by
  *  number since build logs can be public. None, or no hash to check copies against: nowhere, and
  *  Windows 98 mode asks the visitor for the file. */
-function soundFontSources(hash: string | null): string[] {
-  const lines = (process.env.GM_SOURCE ?? '').split(/[\r\n]+/).map(s => s.trim()).filter(Boolean);
+function soundFontSources(hash: string | null, localDev: boolean): string[] {
+  // Vite hasn't loaded .env.development.local yet when this config runs. Keep it out of builds.
+  const sources = process.env.GM_SOURCE
+    ?? (localDev ? loadEnv('development', import.meta.dirname, 'GM_SOURCE').GM_SOURCE : undefined);
+  const lines = (sources ?? '').split(/[\r\n]+/).map(s => s.trim()).filter(Boolean);
   if (lines.length && !hash) {
     console.warn('GM_SOURCE ignored: golden.json has no sf2 hash to check downloads against');
     return [];
@@ -87,11 +92,32 @@ function soundFontSources(hash: string | null): string[] {
   });
 }
 
-export default defineConfig({
+export default defineConfig(({ command, mode }) => ({
   plugins: process.env.SSL ? [basicSsl(), frontDoor()] : [],
-  define: { __APP_VERSION__: JSON.stringify(versionLine()), 
-    __SOUND_FONT_SOURCES__: JSON.stringify(soundFontSources(soundFontHash())), __SOUND_FONT_SHA256__: JSON.stringify(soundFontHash()) },
+  define: {
+    __SC55_HASHES__: JSON.stringify(Object.fromEntries(Array.from(
+      readFileSync(resolve(import.meta.dirname, '../Sources/RetroMIDI/SoundCanvasROMs.swift'), 'utf8')
+        .matchAll(/ROM\(name: "([^"]+)",\s*size: [\d_]+,\s*sha256: "([a-f0-9]{64})"/g),
+      match => [match[2], match[1]]))),
+    __ROLAND_SOURCES__: JSON.stringify((process.env.ROLAND_SOURCE ??
+      (command === 'serve' && mode === 'development' ? loadEnv(mode, import.meta.dirname, 'ROLAND_SOURCE').ROLAND_SOURCE : '') ?? '')
+      .split(/[\r\n]+/).map(line => line.trim()).filter(line => /^(https:\/\/|\/(?!\/))\S+/.test(line))),
+    __APP_VERSION__: JSON.stringify(versionLine()),
+    __SOUND_FONT_SOURCES__: JSON.stringify(soundFontSources(soundFontHash(), command === 'serve' && mode === 'development')),
+    __SOUND_FONT_SHA256__: JSON.stringify(soundFontHash()),
+  },
   worker: { format: 'es' },
+  build: {
+    rolldownOptions: {
+      output: {
+        // Keep spaces and uppercase extensions in the displayed names, out of deploy asset paths.
+        assetFileNames({ names }) {
+          const ext = names[0]?.match(/\.(mid|midi|rmi|kar|smf)$/i)?.[1];
+          return ext ? `assets/sample-[hash].${ext.toLowerCase()}` : 'assets/[name]-[hash][extname]';
+        },
+      },
+    },
+  },
   server: {
     fs: { allow: ['..'] }, // assets/glyphs.txt is shared with the Mac app
     ...(process.env.SSL ? { host: '127.0.0.1', port: VITE_PORT, strictPort: true, hmr: { clientPort: DEV_PORT } } : {}),
@@ -100,4 +126,4 @@ export default defineConfig({
     include: ['tests/unit/**/*.test.ts'],
     testTimeout: 120_000,
   },
-});
+}));

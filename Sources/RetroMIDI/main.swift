@@ -12,6 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var view: PixelView!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        model.warmCanvas()
         buildMainMenu()
         view = PixelView(model: model)
         window = RetroWindow(contentRect: view.frame, styleMask: [.borderless, .miniaturizable],
@@ -57,6 +58,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             it("Export WAV...", #selector(PixelView.exportWAV(_:)), "e"),
             .separator(),
             it("Locate GM.SF2...", #selector(PixelView.locateSoundFont(_:))),
+            it("Locate Sound Canvas ROMs...", #selector(PixelView.locateCanvas(_:))),
             .separator(),
             it("Close", #selector(NSApplication.terminate(_:)), "w"),
         ])
@@ -112,11 +114,15 @@ func writeIconset(to dir: URL) throws {
 func usage() -> Never {
     print("""
     RetroMIDI                                   launch the player
-    RetroMIDI --render <31|95|98> [--speakers] [--mapper auto|base|extended|all] [--sf2 gm.sf2] in.mid out.wav
-    RetroMIDI --snapshot out.png [--menu N[:item] | --about] [--scale N] [--profile 31|95|98]
+    RetroMIDI --render <31|95|98|sc> [--speakers] [--mapper auto|base|extended|all] [--sf2 gm.sf2] [--roms folder] in.mid out.wav
+    RetroMIDI --snapshot out.png [--menu N[:item] | --about] [--scale N] [--profile 31|95|98|sc]
               [--mapper MODE] [--speakers] [--version-line TEXT] [in.mid]   draw the window to a PNG
     RetroMIDI --glyph-atlas out.txt             write the bitmap font, drawn from Geneva
     RetroMIDI --info in.mid                     show channel usage and mapper choices
+    RetroMIDI --check-roms folder-or-zip
+    RetroMIDI --test-sequencer
+    RetroMIDI --test-sc tests/fixtures [--roms folder]
+    RetroMIDI --selftest in.mid --sc [--seconds N] [--roms folder]
     RetroMIDI --level in.mid                    compare the sliced level measurement with one pass
     """)
     exit(2)
@@ -136,8 +142,19 @@ func runCLI(_ args: [String]) -> Never {
         return true
     }
     do {
-        if let p = take("--render") {
-            guard let profile: Profile = ["31": .win31, "95": .win95, "98": .win98][p] else { usage() }
+        SoundCanvasROMs.override = take("--roms") ?? ProcessInfo.processInfo.environment["RETROMIDI_SC55_ROMS"]
+        if let source = take("--check-roms") {
+            SoundCanvasROMs.override = source
+            try SoundCanvasROMs.prepare()
+            print("Sound Canvas ROMs verified")
+        } else if flag("--measure-sc") {
+            try CanvasChecks.measure(a)
+        } else if flag("--test-sequencer") {
+            try CanvasChecks.sequencer()
+        } else if let directory = take("--test-sc") {
+            try CanvasChecks.offline(URL(fileURLWithPath: directory))
+        } else if let p = take("--render") {
+            guard let profile: Profile = ["31": .win31, "95": .win95, "98": .win98, "sc": .soundCanvas][p] else { usage() }
             let speakers = flag("--speakers")
             let modeName = take("--mapper") ?? "auto"
             guard let mode: MapperMode = ["auto": .auto, "base": .base, "extended": .extended, "all": .all][modeName] else { usage() }
@@ -170,7 +187,7 @@ func runCLI(_ args: [String]) -> Never {
             }
             let menuArg = take("--menu")   // e.g. "1:2" = Synth menu, third item highlighted; "c" = control menu
             let profileArg = take("--profile"), mapperArg = take("--mapper")
-            let profile: Profile? = profileArg.map { ["31": .win31, "95": .win95, "98": .win98][$0] } ?? nil
+            let profile: Profile? = profileArg.map { ["31": .win31, "95": .win95, "98": .win98, "sc": .soundCanvas][$0] } ?? nil
             let mapper: MapperMode? = mapperArg.map { ["auto": .auto, "base": .base, "extended": .extended, "all": .all][$0] } ?? nil
             if (profileArg != nil && profile == nil) || (mapperArg != nil && mapper == nil) { usage() }
             let model = PlayerModel()
@@ -185,6 +202,11 @@ func runCLI(_ args: [String]) -> Never {
             try view.writeSnapshot(to: URL(fileURLWithPath: out), scale: scale)
             print("wrote \(out)")
         } else if let path = take("--selftest") {
+            if flag("--sc") {
+                let seconds = take("--seconds").flatMap(Double.init) ?? 5
+                try CanvasChecks.live(URL(fileURLWithPath: path), seconds: seconds)
+                exit(0)
+            }
             // Drives the real-time path with output muted: play, switch hardware mid-song, seek, pause.
             let model = PlayerModel()
             let saved = (model.profile, model.mapper)
@@ -241,7 +263,7 @@ func runCLI(_ args: [String]) -> Never {
             if let v = take("--lead-in"), let d = Double(v) { SongLevel.leadIn = d }
             if let v = take("--shortest"), let d = Double(v) { SongLevel.shortestSlice = d }
             let midi = try MIDIFile(data: Data(contentsOf: URL(fileURLWithPath: path)))
-            for p in Profile.allCases {
+            for p in Profile.allCases where p.level == .measured {
                 let mode = midi.resolve(.auto, for: p)
                 do {
                     var t = Date()

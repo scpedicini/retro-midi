@@ -14,7 +14,9 @@ export interface Engines {
   // libADLMIDI (through shim.c where settings matter)
   _rm_adl_new(sampleRate: number, profile: number): number;
   _rm_adl_emulator(dev: number): number;
-  _rm_adl_render(dev: number, frames: number, left: number, right: number): number;
+  _rm_card_new(sampleRate: number): number;
+  _rm_card_reset(filter: number): void;
+  _rm_adl_render(dev: number, frames: number, left: number, right: number, filter: number): number;
   _adl_init(sampleRate: number): number;
   _adl_setLoopEnabled(dev: number, on: number): void;
   _adl_openData(dev: number, data: number, size: number): number;

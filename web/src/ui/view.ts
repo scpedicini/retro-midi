@@ -6,8 +6,10 @@ import { hardwareLine, Profile, PROFILES, radioLabel, voiceLine } from '../core/
 import type { PlayerModel } from '../model';
 import { IRect, Pal, PixelCanvas } from './canvas';
 import {
-  bevel, caption, checkmark, controlBox, fit, mnemonic, mnemonicText, stripMnemonic, titleButton,
+  bevel, caption, controlBox, dropDown, fit, type MenuEntry, mnemonic, mnemonicText, stripMnemonic, titleButton,
 } from './widgets';
+
+export type { MenuEntry };
 
 export type Hit =
   | 'controlBox' | 'minimize' | 'maximize' | 'title' | 'play' | 'pause' | 'stop' | 'open' | 'track' | 'speakers'
@@ -16,14 +18,6 @@ export type Hit =
 /** A menu: the control menu or one of the menu bar's (0 = File ... 3 = Help). */
 export type MenuID = 'control' | number;
 
-/** One line of a pixel drop-down menu. Titles mark their mnemonic with "&". */
-export interface MenuEntry {
-  title: string;
-  enabled?: boolean;
-  checked?: boolean;
-  separator?: boolean;
-  action?: () => void;
-}
 const SEPARATOR: MenuEntry = { title: '', separator: true };
 
 /** What the window asks of the page around it. */
@@ -31,10 +25,14 @@ export interface Host {
   readonly scale: number; // 2 (Restore) or 3 (Maximize)
   setScale(s: number): void;
   minimize(): void;
+  /** File > Exit and Close: a web page can't quit, so the song stops and the window is minimized. */
+  exit(): void;
   beginDrag(): void; // the title bar was pressed: the page moves the window until release
   openFile(): void;
+  readonly webFileItems: MenuEntry[];
   exportWAV(): void;
   locateSoundFont(): void;
+  locateCanvas(): void;
   showAbout(): void;
   chooseProfile(p: Profile): void;
   readonly active: boolean; // false while a dialog is in front
@@ -51,8 +49,8 @@ export interface Key {
 
 const MENU_TITLES = ['&File', '&Synth', '&Mapper', '&Help'];
 
-/** Layout coordinates are 320x257; the bitmap drops the outer 4px, leaving a 1px black edge. */
-export const LAYOUT_W = 320, LAYOUT_H = 257, INSET = 4;
+/** Layout coordinates are 320x273; the bitmap drops the outer 4px, leaving a 1px black edge. */
+export const LAYOUT_W = 320, LAYOUT_H = 273, INSET = 4;
 export const W = LAYOUT_W - 2 * INSET, H = LAYOUT_H - 2 * INSET;
 export const MIDI_EXTENSIONS = ['mid', 'midi', 'rmi', 'kar', 'smf'];
 
@@ -86,7 +84,7 @@ export class PixelView {
     const m = this.model, pos = m.position, dur = m.duration;
     const thumbPx = dur > 0 ? Math.trunc((this.trackX1 - this.trackX0 + 1 - this.thumbW) * Math.min(1, pos / dur)) : 0;
     return [m.state, Math.trunc(pos), Math.trunc(dur), thumbPx, m.profile, m.mapper, m.cheapSpeakers, m.fileName ?? '',
-      m.statusText ?? '', this.host.notice ?? '', this.host.active, this.host.scale].join('|');
+      m.midi?.metadata.title, m.statusText ?? '', this.host.notice ?? '', this.host.active, this.host.scale].join('|');
   }
 
   // Drawing
@@ -117,7 +115,7 @@ export class PixelView {
     c.vline(23, y, y + h - 1, Pal.black);
     const capX = 24, capW = LAYOUT_W - 6 - 37 - capX; // keeps the maximize button inside the 1px border
     let title = 'RetroMIDI';
-    if (this.model.fileName) title += ' - ' + this.model.fileName;
+    if (this.model.fileName) title += ' - ' + (this.model.midi?.metadata.title ?? this.model.fileName);
     caption(c, new IRect(capX, y, capW, h), title, this.host.active);
     this.add('title', new IRect(capX, y, capW, h));
     c.vline(capX + capW, y, y + h - 1, Pal.black);
@@ -137,7 +135,7 @@ export class PixelView {
     this.menuTitleRects = [];
     MENU_TITLES.forEach((t, i) => {
       const w = c.textWidth(stripMnemonic(t)) + 12;
-      const r = new IRect(x, y + 1, w, 14);
+      const r = new IRect(x, y, w, 16); // the bar's full height: no white row above or below
       const open = this.openMenu === i;
       if (open) c.fillRect(r, Pal.navy);
       mnemonicText(c, t, x + 6, y + 2, open ? Pal.white : Pal.black);
@@ -227,7 +225,7 @@ export class PixelView {
   }
 
   private drawHardwareGroup() {
-    const c = this.canvas, top = 171, bottom = 229, gx0 = 13, gx1 = LAYOUT_W - 14;
+    const c = this.canvas, top = 171, bottom = 245, gx0 = 13, gx1 = LAYOUT_W - 14;
     c.hline(gx0, gx1, top, Pal.black);
     c.hline(gx0, gx1, bottom, Pal.black);
     c.vline(gx0, top, bottom, Pal.black);
@@ -244,7 +242,7 @@ export class PixelView {
   }
 
   private drawStatusBar() {
-    const c = this.canvas, y = 236;
+    const c = this.canvas, y = 252;
     c.hline(5, LAYOUT_W - 6, y, Pal.black);
     c.text(fit(c, this.host.notice ?? this.statusLine, LAYOUT_W - 20), 10, y + 3, Pal.black);
   }
@@ -255,7 +253,7 @@ export class PixelView {
   private get hint(): string {
     switch (this.model.state) {
       case 'empty': return 'Drag a MIDI file onto this window, or File > Open.';
-      case 'playing': return 'Playing.  Space = pause, 1/2/3 = hardware, S = speakers';
+      case 'playing': return 'Playing.  Space = pause, 1/2/3/4 = hardware, S = speakers';
       case 'paused': return 'Paused.  Space = play';
       case 'stopped': return 'Stopped.  Space = play';
     }
@@ -291,20 +289,22 @@ export class PixelView {
           { title: 'Mi&nimize', action: () => host.minimize() },
           { title: 'Ma&ximize', enabled: host.scale === 2, action: () => host.setScale(3) },
           SEPARATOR,
-          { title: '&Close', action: () => host.minimize() }, // a web page can't quit
+          { title: '&Close', action: () => host.exit() },
         ];
       case 0:
         return [
           { title: '&Open...', action: () => host.openFile() },
+          ...host.webFileItems,
           { title: '&Export WAV...', enabled: m.midi !== null, action: () => host.exportWAV() },
           SEPARATOR,
           { title: '&Locate GM.SF2...', action: () => host.locateSoundFont() },
+          { title: 'Locate Sound Canvas &ROMs...', action: () => host.locateCanvas() },
           SEPARATOR,
-          { title: 'E&xit', action: () => host.minimize() },
+          { title: 'E&xit', action: () => host.exit() },
         ];
       case 1: {
         const titles = ['Windows &3.1 - Sound Blaster (OPL2 FM)', 'Windows &95 - Sound Blaster 16 (OPL3 FM)',
-          'Windows 98/&XP - GS Wavetable SW Synth'];
+          'Windows 98/&XP - GS Wavetable SW Synth', 'Roland Sound Canvas'];
         return [
           ...PROFILES.map(p => ({ title: titles[p], checked: m.profile === p, action: () => host.chooseProfile(p) })),
           SEPARATOR,
@@ -349,38 +349,11 @@ export class PixelView {
     const id = this.openMenu;
     if (id === null) return;
     this.menuEntries = this.entries(id);
-    const c = this.canvas, itemH = 14, sepH = 7, gutter = 16;
-    const widths = this.menuEntries.filter(e => !e.separator).map(e => c.textWidth(stripMnemonic(e.title)));
-    const textW = widths.length ? Math.max(...widths) : 40;
-    const w = 1 + gutter + textW + 16 + 1;
-    const h = 2 + this.menuEntries.reduce((s, e) => s + (e.separator ? sepH : itemH), 0) + 2;
     let x: number, y: number;
     if (id === 'control') { x = 4; y = 23; } else { x = this.menuTitleRects[id]?.x ?? 7; y = 40; }
-    x = Math.min(x, LAYOUT_W - 4 - w - 2);
-    const r = new IRect(x, y, w, h);
-    c.fill(x + 2, y + 2, w, h, Pal.dark); // drop shadow
-    c.fillRect(r, Pal.white);
-    c.frame(r, Pal.black);
-    this.menuRect = r;
-    this.menuItemRects = [];
-    let cy = y + 2;
-    this.menuEntries.forEach((e, i) => {
-      if (e.separator) {
-        c.hline(x + 1, x + w - 2, cy + 3, Pal.black);
-        this.menuItemRects.push(new IRect(x + 1, cy, w - 2, sepH));
-        cy += sepH;
-        return;
-      }
-      const ir = new IRect(x + 1, cy, w - 2, itemH);
-      const lit = this.menuHover === i;
-      if (lit) c.fillRect(ir, Pal.navy);
-      const enabled = e.enabled !== false;
-      const ink = enabled ? (lit ? Pal.white : Pal.black) : (lit ? Pal.gray : Pal.dark);
-      if (e.checked) checkmark(c, x + 5, cy + 4, ink);
-      mnemonicText(c, e.title, x + 1 + gutter, cy + 1, ink);
-      this.menuItemRects.push(ir);
-      cy += itemH;
-    });
+    const { rect, items } = dropDown(this.canvas, x, y, LAYOUT_W - 4 - 2, this.menuEntries, this.menuHover);
+    this.menuRect = rect;
+    this.menuItemRects = items;
   }
 
   private menuItem(px: number, py: number): number | null {
@@ -452,7 +425,7 @@ export class PixelView {
         if (t === null) {
           this.closeMenu(); // a click outside only closes the menu
         } else if (t === current) {
-          if (t === 'control' && clicks >= 2) this.host.minimize();
+          if (t === 'control' && clicks >= 2) this.host.exit();
           this.closeMenu();
         } else {
           this.open(t);
@@ -465,7 +438,7 @@ export class PixelView {
     if (h === 'title') {
       this.host.beginDrag();
     } else if (h === 'controlBox') {
-      if (clicks >= 2) this.host.minimize(); else this.open('control');
+      if (clicks >= 2) this.host.exit(); else this.open('control');
     } else if (h.startsWith('menu')) {
       this.open(Number(h.slice(4)));
     } else if (h === 'track') {
@@ -566,6 +539,7 @@ export class PixelView {
       case '1': this.host.chooseProfile(Profile.Win31); return true;
       case '2': this.host.chooseProfile(Profile.Win95); return true;
       case '3': this.host.chooseProfile(Profile.Win98); return true;
+      case '4': this.host.chooseProfile(Profile.SoundCanvas); return true;
       case 's': m.setCheapSpeakers(!m.cheapSpeakers); return true;
       case 'left': m.seek(m.position - 5); return true;
       case 'right': m.seek(m.position + 5); return true;

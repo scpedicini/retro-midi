@@ -3,7 +3,8 @@ import type { Engines } from '../../engines/dist/engines.mjs';
 import { makeEngine } from './engines';
 import { measureSlicePeak, slices, songGain } from './level';
 import type { MapperMode, MIDIFile } from './midi';
-import type { Profile } from './profile';
+import type { SynthEngine } from './engines';
+import { maxGain, Profile } from './profile';
 import { Renderer } from './renderer';
 import { WavWriter } from './wav';
 
@@ -20,11 +21,11 @@ export function measurePeak(E: Engines, midi: MIDIFile, profile: Profile, mapper
 /** `peak` is the song's measured level if already known; otherwise it is measured here.
  *  `progress` gets the fraction done now and then. */
 export function renderWav(E: Engines, midi: MIDIFile, profile: Profile, mapper: MapperMode, cheapSpeakers: boolean,
-  hasSoundFont: boolean, peak?: number, progress?: (done: number) => void): { wav: Uint8Array; gain: number } {
-  const p = peak ?? measurePeak(E, midi, profile, mapper, hasSoundFont);
-  const gain = songGain(profile, p);
-  const renderer = new Renderer(E, makeEngine(E, profile, midi, midi.smfData(mapper), SAMPLE_RATE, hasSoundFont),
-    profile, gain);
+  hasSoundFont: boolean, peak?: number, progress?: (done: number) => void, canvas?: SynthEngine): { wav: Uint8Array; gain: number } {
+  if (profile === Profile.SoundCanvas && !canvas) throw Error('Sound Canvas ROMs required');
+  const gain = canvas ? maxGain(profile) : songGain(profile, peak ?? measurePeak(E, midi, profile, mapper, hasSoundFont));
+  const engine = canvas ?? makeEngine(E, profile, midi, midi.smfData(mapper), SAMPLE_RATE, hasSoundFont);
+  const renderer = new Renderer(E, engine, profile, gain);
   try {
     renderer.cheapSpeakers = cheapSpeakers;
     const chunk = 4096;

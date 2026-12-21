@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Compiles libADLMIDI and FluidSynth (the same pinned commits as the Mac app, see
-# scripts/fetch-deps.sh) plus shim.c into web/engines/dist/engines.{mjs,wasm}, using Emscripten in
+# Compiles libADLMIDI, FluidSynth and 88emu (the same pinned commits as the Mac app, see
+# scripts/fetch-deps.sh) plus shim.c into web/engines/dist/, using Emscripten in
 # Docker. Needs git and Docker; runs on macOS and Linux.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -23,10 +23,12 @@ stale() { [[ ! -f $2 || "$(cat "$1/config" 2>/dev/null)" != "$3" ]]; }
 ADL_OPTS=(-DCMAKE_BUILD_TYPE=Release "-DCMAKE_C_FLAGS=$CFLAGS" "-DCMAKE_CXX_FLAGS=$CFLAGS"
     -DlibADLMIDI_STATIC=ON -DlibADLMIDI_SHARED=OFF -DWITH_MIDIPLAY=OFF -DWITH_VLC_PLUGIN=OFF
     -DUSE_NUKED_EMULATOR=ON -DUSE_MAME_EMULATOR=ON -DUSE_YMFM_EMULATOR=ON)
-ADL_ID="$EMSDK_IMAGE $(git -C $ADL rev-parse HEAD) ${ADL_OPTS[*]}"
+source scripts/adlmidi-source.sh
+ADL_ID="$EMSDK_IMAGE $ADL_ID ${ADL_OPTS[*]}"
 if stale $ADL/build-wasm $ADL/build-wasm/libADLMIDI.a "$ADL_ID"; then
     rm -rf $ADL/build-wasm
-    emrun emcmake cmake -S $ADL -B $ADL/build-wasm "${ADL_OPTS[@]}"
+    prepare_adlmidi_source $ADL/build-wasm/patched
+    emrun emcmake cmake -S $ADL/build-wasm/patched -B $ADL/build-wasm "${ADL_OPTS[@]}"
     emrun cmake --build $ADL/build-wasm -j8 --target ADLMIDI_static
     echo "$ADL_ID" > $ADL/build-wasm/config
 fi
@@ -65,4 +67,8 @@ emrun emcc -O3 $CFLAGS -ffp-contract=off web/engines/shim.c Sources/CSpeakers/sp
     -sEXPORTED_RUNTIME_METHODS=FS,HEAPU8,HEAPF32,UTF8ToString,stringToNewUTF8 \
     -o $OUT/engines.mjs
 cp web/engines/engines.d.mts $OUT/engines.d.mts
+emrun bash web/engines/sc55.sh
+GM=ThirdParty/gearmulator
+LIC=$OUT/licenses
+source scripts/engine-licenses.sh
 ls -l $OUT

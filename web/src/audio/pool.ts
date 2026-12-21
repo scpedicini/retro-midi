@@ -2,6 +2,7 @@
 // FM seek limits and exports. The measurement the listener is waiting for goes first.
 import { slices } from '../core/level';
 import type { MapperMode, MIDIFile } from '../core/midi';
+import type { ROMs } from '../store/roms';
 import { Profile } from '../core/profile';
 import type { SoundFont } from '../store/soundfont';
 import type { FromWorker, ToWorker, WorkerTask } from './worker';
@@ -181,9 +182,9 @@ export class WorkerPool {
 
   /** Renders a song to WAV bytes. */
   export(file: Uint8Array, profile: Profile, mapper: MapperMode, cheapSpeakers: boolean, peak: number | null,
-    font: SoundFont | null, progress: (done: number) => void): Promise<Uint8Array> {
+    font: SoundFont | null, progress: (done: number) => void, roms?: ROMs): Promise<Uint8Array> {
     return new Promise((resolve, reject) => this.enqueue({
-      body: { type: 'export', file, profile, mapper, cheapSpeakers, peak },
+      body: { type: 'export', file, profile, mapper, cheapSpeakers, peak, roms },
       urgent: () => true,
       font: profile === Profile.Win98 ? font : undefined,
       progress,

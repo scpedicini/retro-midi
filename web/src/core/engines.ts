@@ -86,6 +86,7 @@ export function adlSeekLimit(E: Engines, smf: Uint8Array, sampleRate: number): n
 /** `seekLimit` is adlSeekLimit's result for `smf` if already known (FM modes only). */
 export function makeEngine(E: Engines, profile: Profile, midi: MIDIFile, smf: Uint8Array, sampleRate: number,
   hasSoundFont: boolean, seekLimit: number | null = null): SynthEngine {
+  if (profile === Profile.SoundCanvas) throw new EngineError('Sound Canvas needs its own worker');
   if (profile === Profile.Win98) {
     if (!hasSoundFont) throw new EngineError('Windows 98 mode needs GM.SF2: use File > Locate GM.SF2...');
     return new FluidEngine(E, midi, smf, sampleRate);
@@ -98,6 +99,7 @@ export function makeEngine(E: Engines, profile: Profile, midi: MIDIFile, smf: Ui
 export class ADLEngine implements SynthEngine {
   private dev: number;
   private buf: Buffers;
+  private filter = 0;
   private ended = false;
   private pendingSeek: number | null = null; // applied at the start of the next block
 
@@ -111,8 +113,13 @@ export class ADLEngine implements SynthEngine {
       const rc = E._adl_openData(dev, data, smf.length);
       E._free(data);
       if (rc !== 0) throw new EngineError('libADLMIDI: ' + E.UTF8ToString(E._adl_errorInfo(dev)));
+      if (profile === Profile.Win31) {
+        this.filter = E._rm_card_new(sampleRate);
+        if (!this.filter) throw new EngineError('Out of memory');
+      }
       this.buf = new Buffers(E);
     } catch (e) {
+      E._free(this.filter);
       E._adl_close(dev);
       throw e;
     }
@@ -138,11 +145,12 @@ export class ADLEngine implements SynthEngine {
       E._adl_panic(this.dev);
       // Seeking replays events up to the target but keeps programs set later in the song.
       E._adl_reset(this.dev);
+      if (this.filter) E._rm_card_reset(this.filter);
       E._adl_positionSeek(this.dev, this.pendingSeek);
       this.pendingSeek = null;
     }
     if (this.ended) return 0;
-    const produced = Math.max(0, E._rm_adl_render(this.dev, Math.min(frames, MAX_FRAMES), this.buf.l, this.buf.r));
+    const produced = Math.max(0, E._rm_adl_render(this.dev, Math.min(frames, MAX_FRAMES), this.buf.l, this.buf.r, this.filter));
     if (produced < frames && E._adl_atEnd(this.dev) !== 0) this.ended = produced === 0;
     return produced;
   }
@@ -153,6 +161,7 @@ export class ADLEngine implements SynthEngine {
   }
 
   free() {
+    this.E._free(this.filter);
     this.E._adl_close(this.dev);
     this.buf.free();
   }

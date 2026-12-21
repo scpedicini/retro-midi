@@ -27,7 +27,7 @@ A running log of facts checked while planning releases. Newest first. Say how ea
 - **Mac bug: the first notes could play the wrong instrument (Windows 3.1 and 95).** `ADLEngine`
   found the last seekable point by seeking the playing device 14 times, then rewinding. Rewinding
   doesn't reset programs, so a channel that relies on the default instrument started with whatever
-  program the song set last. Seeking back in the app did the same. Found by the Codex review with a
+  program the song set last. Seeking back in the app did the same. Found during review with a
   two-note file (`tests/fixtures/default-program.mid`); the Mac and web renders differed by 6,000+
   16-bit steps. Fixed: the probe uses its own device, and seeks call `adl_reset` first. `adl_reset`
   alone after the probe wasn't enough to match a fresh device (chip state survives too).

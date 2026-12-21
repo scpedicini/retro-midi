@@ -29,6 +29,7 @@ E.HEAPU8.set(smf, smfPtr);
 const L = E._malloc(chunk * 4), R = E._malloc(chunk * 4);
 const out = new Float32Array(macFrames * 2);
 let n = 0, dev = 0;
+const filter = profile === '31' ? E._rm_card_new(rate) : 0;
 const t0 = performance.now();
 if (profile === '98') {
   E.FS.writeFile('/gm.sf2', readFileSync(sfPath));
@@ -45,7 +46,7 @@ if (profile === '98') {
   if (!dev || E._adl_openData(dev, smfPtr, smf.length) !== 0) throw new Error('libADLMIDI failed');
   console.log('emulator:', E.UTF8ToString(E._rm_adl_emulator(dev)));
   while (n < macFrames) {
-    const got = E._rm_adl_render(dev, chunk, L, R);
+    const got = E._rm_adl_render(dev, chunk, L, R, filter);
     if (got === 0) break;
     copy(got);
   }
@@ -55,7 +56,7 @@ const secs = (performance.now() - t0) / 1000;
 // too (a few frames of slack for the last block). Windows 98's end is decided by the Mac's tail
 // logic, which the engine alone doesn't have, so its length is only checked from the Mac side.
 let extra = 0;
-if (profile !== '98') for (let got; (got = E._rm_adl_render(dev, chunk, L, R)) > 0 && extra < rate;) extra += got;
+if (profile !== '98') for (let got; (got = E._rm_adl_render(dev, chunk, L, R, filter)) > 0 && extra < rate;) extra += got;
 
 function copy(frames) {
   const l = new Float32Array(E.HEAPF32.buffer, L, frames), r = new Float32Array(E.HEAPF32.buffer, R, frames);

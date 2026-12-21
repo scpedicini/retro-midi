@@ -1,6 +1,5 @@
-// The web window must match the Mac app's drawing pixel for pixel: each UI state in
-// tests/fixtures/snapshots/cases.json is drawn here and compared with the Mac's PNG of it
-// (made by tests/make-snapshots.sh).
+// The web window must match the Mac app pixel for pixel: each UI state in
+// tests/fixtures/snapshots/cases.json contains the Mac captures.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
 import { PNG } from 'pngjs';
@@ -20,7 +19,7 @@ test('the window, its menus and About match the Mac app', async ({ page }, info)
     const { PixelView } = await import('/src/ui/view.ts' as string);
     const { AboutDialog } = await import('/src/ui/dialogs.ts' as string);
     const toB64 = (a: Uint8ClampedArray) => { let s = ''; for (let i = 0; i < a.length; i += 0x8000) s += String.fromCharCode(...a.subarray(i, i + 0x8000)); return btoa(s); };
-    const profiles: Record<string, number> = { 31: 0, 95: 1, 98: 2 };
+    const profiles: Record<string, number> = { 31: 0, 95: 1, 98: 2, sc: 3 };
     const mappers: Record<string, number> = { auto: 0, base: 1, extended: 2, all: 3 };
     const out: Record<string, { w: number; h: number; rgba: string }> = {};
     for (const c of cases) {
@@ -36,7 +35,8 @@ test('the window, its menus and About match the Mac app', async ({ page }, info)
           const bytes = new Uint8Array(await (await fetch('/fixtures/' + c.file)).arrayBuffer());
           m.loadForPreview(c.as ?? c.file, bytes);
         }
-        const view = new PixelView(m, app);
+        // Compare the shared menu items. The browser adds samples and File Info (folder.spec.ts).
+        const view = new PixelView(m, { scale: app.scale, active: app.active, notice: null, webFileItems: [] });
         if (c.menu) {
           const [id, hover] = c.menu.split(':');
           view.previewMenu(id === 'c' ? 'control' : Number(id), hover === undefined ? null : Number(hover));

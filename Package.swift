@@ -8,7 +8,7 @@ let package = Package(
     name: "RetroMIDI",
     platforms: [.macOS(.v14)],
     targets: [
-        // libADLMIDI and FluidSynth, both fetched and built as static libraries by build.sh into ThirdParty/.
+        // libADLMIDI, FluidSynth and 88emu (gearmulator), fetched and built as static libraries by build.sh into ThirdParty/.
         .systemLibrary(name: "CEngines", path: "Sources/CEngines"),
         // The cheap-speakers filter, shared with the web version. No fused multiply-adds, so both
         // builds produce the same samples.
@@ -19,9 +19,11 @@ let package = Package(
             dependencies: ["CEngines", "CSpeakers"],
             path: "Sources/RetroMIDI",
             linkerSettings: [
-                .unsafeFlags(["-L\(root)/ThirdParty/libADLMIDI/build", "-L\(root)/ThirdParty/fluidsynth/build/src"]),
+                .unsafeFlags(["-L\(root)/ThirdParty/libADLMIDI/build", "-L\(root)/ThirdParty/fluidsynth/build/src",
+                              "-L\(root)/ThirdParty/gearmulator/build-mac/source/ronaldo/88emu/88lib"]),
                 .linkedLibrary("ADLMIDI"),
                 .linkedLibrary("fluidsynth"),
+                .linkedLibrary("88emu"),
                 .linkedLibrary("c++"),
             ]
         ),
