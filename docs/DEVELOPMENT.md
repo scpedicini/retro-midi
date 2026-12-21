@@ -139,6 +139,23 @@ with `--glyph-atlas`, which draws from Geneva) to change a character.
 which need the dev server) against a build served some other way, such as `web/dist` behind the
 production Caddy block. Use localhost or HTTPS: browsers only allow audio worklets on a secure origin.
 
+### Checking Sound Canvas on Linux locally
+
+With Docker running, the web engines built and `RETROMIDI_SC55_ROMS` set to the absolute
+path of the ZIP, run these from the repository root. Choose either the full Sound Canvas suite
+or a single browser.
+
+```sh
+scripts/test-canvas-linux.sh
+scripts/test-canvas-linux.sh --project firefox
+```
+
+The first build downloads the Ubuntu 24.04 Playwright image and dependencies. The tests run
+offline with the ZIP mounted read-only and PulseAudio providing a virtual output. Firefox
+without an audio output can load a MIDI file and export a correct WAV while the Web Audio
+clock stays at zero. If the playback assertion fails, check the context state and clock
+alongside the song position. A running clock with a stuck song warrants a separate investigation.
+
 ### Adding albums to the web desktop
 
 Drag a folder of MIDI files into `web/samples/`. Each folder with songs gets a desktop icon
@@ -174,16 +191,21 @@ at the start of that track. **File → File Info** shows those credits and any c
 ### Deploying the website
 
 The site is https://retromidi.specr.net, served as static files by Caddy on our VPS. Its Caddy block
-(cache headers and security policy) is in the private `caddy-specular-realms` repo. To deploy what's on
-`main`:
+(cache headers and security policy) is in the private `caddy-specular-realms` repo.
+
+Run browser tests locally from `web/` before deploying with `pnpm test:browser`. Set
+`RETROMIDI_SC55_ROMS` and `RETROMIDI_SF2` for full coverage. GitHub Actions skips Playwright
+to keep browser installation and testing off the paid runner.
+
+To deploy what's on `main`:
 
 ```sh
 git push origin main:prod
 ```
 
-`.github/workflows/deploy-web.yml` then compiles the engines, runs the type check, unit tests,
-PCM comparisons and Sound Canvas browser tests, builds `web/dist` and checks that every file the page and scripts refer
-to is there. It copies the build to the server as a new release, along with the previous release's
+`.github/workflows/deploy-web.yml` then compiles the engines, runs the type check and unit tests
+(including PCM comparisons), builds `web/dist` and checks that every file the page and scripts
+refer to is there. It copies the build to the server as a new release, along with the previous release's
 scripts (for pages opened just before the switch), and switches the site to it in one step, keeping
 the release before it. It deploys only if the commit is still the tip of `prod`, so re-running an old
 run can't undo a newer deploy, and only into a folder marked as RetroMIDI's. Last, it checks that the

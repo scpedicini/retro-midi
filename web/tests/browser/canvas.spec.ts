@@ -19,6 +19,10 @@ test('a missing set keeps the previous hardware and offers a local import', asyn
   await page.keyboard.press('2');
   await page.keyboard.press('4');
   await expect.poll(() => look(page)).toMatchObject({ dialog: 'MessageBox', profile: 1, ready: false });
+  // Keep interception active between the rejected ZIP and the retry. Re-enabling it
+  // just before Enter can miss the second file chooser in headless Chromium.
+  let prompts = 0;
+  page.on('filechooser', () => { prompts++; });
   const choose = async (buffer: Buffer) => {
     const chooser = page.waitForEvent('filechooser');
     await page.keyboard.press('Enter');
@@ -30,6 +34,7 @@ test('a missing set keeps the previous hardware and offers a local import', asyn
     await choose(archive);
     await expect.poll(() => look(page), { timeout: 30000 }).toMatchObject({ dialog: null, profile: 3, ready: true });
   }
+  expect(prompts).toBe(archive ? 2 : 1);
 });
 
 test('Sound Canvas downloads once, exports on a fresh worker, seeks and switches mid-song', async ({ page }) => {
@@ -55,7 +60,14 @@ test('Sound Canvas downloads once, exports on a fresh worker, seeks and switches
   await expect.poll(() => look(page), { timeout: 30000 }).toMatchObject({ profile: 3, ready: true });
   expect(requests).toBe(1);
   await dropFixture(page, 'scale.mid');
-  await expect.poll(async () => (await look(page)).position, { timeout: 30000 }).toBeGreaterThan(0.05);
+  // A headless browser can load the renderer but leave its audio clock suspended.
+  await expect.poll(() => page.evaluate(() => {
+    const { model } = (window as any).retromidi;
+    const { ctx } = model.out;
+    return { context: ctx.state, clock: ctx.currentTime, position: model.position,
+      state: model.state, advancing: model.position > 0.05 };
+  }), { timeout: 30000 }).toEqual({ context: expect.any(String), clock: expect.any(Number),
+    position: expect.any(Number), state: expect.any(String), advancing: true });
   await page.evaluate(() => {
     const m = (window as any).retromidi.model;
     m.pause();
