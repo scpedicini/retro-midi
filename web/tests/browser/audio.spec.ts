@@ -1,5 +1,5 @@
 // Phase 2 in real browsers: the worklet plays, the controls behave like the Mac's --selftest, the
-// workers measure levels, and exports are byte-identical to the Mac app's.
+// exports are byte-identical to the Mac app's.
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
@@ -20,10 +20,9 @@ test('plays, switches hardware, seeks, pauses and finishes', async ({ page }) =>
     });
     const log: Record<string, unknown> = {};
     const bytes = new Uint8Array(await (await fetch('/fixtures/dual.mid')).arrayBuffer());
-    model.remembersLevels = false;
     model.setProfile(0);
     await model.open('dual.mid', bytes);
-    log.scanning = model.statusText;
+    log.loadedImmediately = model.out.hasRenderer;
     for (let i = 0; i < 100 && model.position < 0.3; i++) await wait(0.05);
     log.playing = { state: model.state, position: model.position, flash: model.statusText };
     model.setProfile(1); await wait(0.5);
@@ -36,7 +35,7 @@ test('plays, switches hardware, seeks, pauses and finishes', async ({ page }) =>
     log.afterEnd = { state: model.state, position: model.position };
     return log;
   });
-  expect(steps.scanning).toBe("Checking the song's level...");
+  expect(steps.loadedImmediately).toBe(true);
   expect(steps.playing).toMatchObject({ state: 'playing' });
   expect((steps.playing as any).position).toBeGreaterThan(0.3);
   expect(steps.afterSwitch).toMatchObject({ state: 'playing' });
@@ -69,4 +68,97 @@ test('exports are byte-identical to the Mac app', async ({ page }) => {
   }, { keys, withWin98 });
   expect(Object.keys(hashes)).toEqual(keys);
   for (const [key, hash] of Object.entries(hashes)) expect(hash, key).toBe(golden.renders[key]);
+});
+
+test('Final Showdown plays on a first visit without scanning or starving the audio stream', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'Chromium audio timing regression');
+  await openApp(page, '?audioDebug');
+  const result = await page.evaluate(async () => {
+    const { app, model } = (window as any).retromidi;
+    const out = model.out;
+    const track = app.albums.flatMap((a: any) => a.songs).find((s: any) => s.name === 'Final Showdown.MID');
+    const meter = out.ctx.createAnalyser();
+    out.node.connect(meter); // before the mute switch
+    const samples = new Float32Array(meter.fftSize);
+    const start = performance.now();
+    await app.openSample(track);
+    const immediate = out.hasRenderer;
+    let firstSound = 0;
+    while (performance.now() - start < 5000 && model.position < 2) {
+      await new Promise(r => setTimeout(r, 20));
+      meter.getFloatTimeDomainData(samples);
+      if (!firstSound && samples.some(s => Math.abs(s) > 0.001)) firstSound = performance.now() - start;
+    }
+    return { immediate, firstSound, profile: out.loadedProfile, position: model.position,
+      underruns: out.underruns, background: model.pool.slots.length };
+  });
+  expect(result).toMatchObject({ immediate: true, profile: 1, underruns: 0, background: 0 });
+  await expect(page.locator('#audio-debug')).toContainText('Stream gaps 0  Output gaps');
+  expect(result.firstSound).toBeGreaterThan(0);
+  expect(result.position).toBeGreaterThanOrEqual(2);
+});
+
+// Exercise the Android route in Gecko. Desktop tests can verify transport and
+// buffering, but only a physical Pixel exercises Android's AAudio device.
+test.describe('Android Firefox output', () => {
+  test.use({ userAgent: 'Mozilla/5.0 (Android 17; Mobile; rv:162.0) Gecko/162.0 Firefox/162.0' });
+  test.beforeEach(({ browserName }) => test.skip(browserName !== 'firefox', 'Gecko only'));
+
+  test('streams Final Showdown locally without creating a Web Audio graph', async ({ page }) => {
+    await openApp(page);
+    const read = () => page.evaluate(() => {
+      const { model: m } = (window as any).retromidi;
+      return { state: m.state, position: m.position, underruns: m.out.underruns, profile: m.out.loadedProfile };
+    });
+    const media = await page.evaluate(async () => {
+      const { app, model } = (window as any).retromidi;
+      const track = app.albums.flatMap((a: any) => a.songs).find((s: any) => s.name === 'Final Showdown.MID');
+      await app.openSample(track);
+      return !model.out.ctx && model.out.audio instanceof HTMLAudioElement;
+    });
+    expect(media).toBe(true);
+    await expect.poll(async () => (await read()).position, { timeout: 12000 }).toBeGreaterThan(3);
+    await page.evaluate(() => (window as any).retromidi.model.pause());
+    const paused = await read();
+    expect(paused).toMatchObject({ state: 'paused', profile: 1, underruns: 0 });
+    await page.waitForTimeout(250);
+    expect((await read()).position).toBeCloseTo(paused.position, 1);
+    await page.evaluate(() => {
+      const m = (window as any).retromidi.model;
+      m.setCheapSpeakers(true);
+      m.seek(20);
+      m.play();
+    });
+    await expect.poll(async () => (await read()).position, { timeout: 12000 }).toBeGreaterThan(20.3);
+    await page.evaluate(() => {
+      const m = (window as any).retromidi.model;
+      m.seek(m.duration - 0.5);
+    });
+    await expect.poll(read, { timeout: 12000 }).toMatchObject({ state: 'stopped', position: 0 });
+  });
+
+  test('a truncated response reconnects instead of ending the song', async ({ page }) => {
+    await openApp(page);
+    await page.evaluate(async () => {
+      const { app } = (window as any).retromidi;
+      await app.openSample(app.albums.flatMap((a: any) => a.songs).find((s: any) => s.name === 'Final Showdown.MID'));
+    });
+    const position = () => page.evaluate(() => (window as any).retromidi.model.position);
+    await expect.poll(position, { timeout: 12000 }).toBeGreaterThan(1);
+    const url = await page.evaluate(() => {
+      const { out } = (window as any).retromidi.model;
+      out.sink.postMessage(null);
+      return out.audio.src;
+    });
+    await expect.poll(() => page.evaluate(() => (window as any).retromidi.model.out.audio.src),
+      { timeout: 12000 }).not.toBe(url);
+    await expect.poll(position, { timeout: 12000 }).toBeGreaterThan(4);
+    expect(await page.evaluate(() => (window as any).retromidi.model.state)).toBe('playing');
+  });
+
+  test('falls back to the worklet when service workers are unavailable', async ({ page }) => {
+    await page.addInitScript(() => Object.defineProperty(navigator, 'serviceWorker', { value: undefined }));
+    await openApp(page);
+    expect(await page.evaluate(() => (window as any).retromidi.model.out.ctx instanceof AudioContext)).toBe(true);
+  });
 });

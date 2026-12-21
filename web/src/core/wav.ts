@@ -8,6 +8,18 @@ export function toInt16(x: number): number {
   return v > 32767 ? 32767 : v < -32768 ? -32768 : v;
 }
 
+export function wavHeader(sampleRate: number, dataLen: number) {
+  const out = new Uint8Array(44);
+  const v = new DataView(out.buffer);
+  const tag = (p: number, s: string) => [...s].forEach((c, i) => (out[p + i] = c.charCodeAt(0)));
+  tag(0, 'RIFF'); v.setUint32(4, 36 + dataLen, true); tag(8, 'WAVE');
+  tag(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 2, true);
+  v.setUint32(24, sampleRate, true); v.setUint32(28, sampleRate * 4, true);
+  v.setUint16(32, 4, true); v.setUint16(34, 16, true);
+  tag(36, 'data'); v.setUint32(40, dataLen, true);
+  return out;
+}
+
 export class WavWriter {
   private chunks: Uint8Array[] = [];
   private frames = 0;
@@ -28,13 +40,7 @@ export class WavWriter {
   finish(): Uint8Array {
     const dataLen = this.frames * 4;
     const out = new Uint8Array(44 + dataLen);
-    const v = new DataView(out.buffer);
-    const tag = (p: number, s: string) => [...s].forEach((c, i) => (out[p + i] = c.charCodeAt(0)));
-    tag(0, 'RIFF'); v.setUint32(4, 36 + dataLen, true); tag(8, 'WAVE');
-    tag(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 2, true);
-    v.setUint32(24, this.sampleRate, true); v.setUint32(28, this.sampleRate * 4, true);
-    v.setUint16(32, 4, true); v.setUint16(34, 16, true);
-    tag(36, 'data'); v.setUint32(40, dataLen, true);
+    out.set(wavHeader(this.sampleRate, dataLen));
     let p = 44;
     for (const c of this.chunks) { out.set(c, p); p += c.length; }
     return out;

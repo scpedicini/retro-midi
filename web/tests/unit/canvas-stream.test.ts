@@ -1,5 +1,5 @@
 import { expect, test, vi } from 'vitest';
-import { CanvasStream } from '../../src/audio/canvas-stream';
+import { PCMStream } from '../../src/audio/pcm-stream';
 
 function channel() {
   const postMessage = vi.fn();
@@ -13,7 +13,7 @@ function channel() {
 
 test('the worklet waits for a reserve, returns credits and advances only on audio', () => {
   const { port, postMessage, send } = channel();
-  const stream = new CanvasStream(port, 0, 2, vi.fn());
+  const stream = new PCMStream(port, 0, 2, vi.fn());
   expect(postMessage).not.toHaveBeenCalled();
   stream.render(128);
   expect(postMessage.mock.calls).toEqual([[44]]);
@@ -35,7 +35,7 @@ test('the worklet waits for a reserve, returns credits and advances only on audi
 
 test('seeking discards old blocks and plays a short final block without waiting', () => {
   const old = channel(), next = channel();
-  const stream = new CanvasStream(old.port, 0, 1, vi.fn());
+  const stream = new PCMStream(old.port, 0, 1, vi.fn());
   stream.render(128);
   old.send([1, 1]);
   stream.replace(next.port, 0.5);
@@ -49,4 +49,30 @@ test('seeking discards old blocks and plays a short final block without waiting'
   expect(stream.right()[0]).toBe(4);
   expect(stream.render(128)).toBe(0);
   expect(stream.underruns).toBe(0);
+});
+
+test('Windows playback absorbs a 200 ms worker stall and recovers from a longer one', () => {
+  const { port, postMessage, send } = channel();
+  const stream = new PCMStream(port, 0, 30, vi.fn(), true);
+  stream.render(128);
+  const reserve = postMessage.mock.calls[0][0];
+  const block = new Array(4096).fill(0.5);
+  for (let i = 0; i < reserve; i++) send(block);
+
+  // No further messages while the synth is blocked. The worklet still has audio.
+  for (let i = 0; i < Math.ceil(44100 * 0.2 / 128); i++) {
+    expect(stream.render(128)).toBe(128);
+    expect(stream.left()[127]).toBe(0.5);
+  }
+  expect(stream.underruns).toBe(0);
+  for (let i = 0; i < reserve * 16; i++) stream.render(128);
+  expect(stream.underruns).toBe(1);
+  const stoppedAt = stream.position;
+  send(block);
+  stream.render(128);
+  expect(stream.position).toBe(stoppedAt);
+  send(block);
+  stream.render(128);
+  expect(stream.position).toBeGreaterThan(stoppedAt);
+  expect(stream.left()[0]).toBe(0.5);
 });

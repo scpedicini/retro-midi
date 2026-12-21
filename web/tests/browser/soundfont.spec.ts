@@ -57,7 +57,6 @@ test('choosing Windows 98 while GM.SF2 is still loading shows a progress box, th
   const slow = held(serveSiteFont);
   await openApp(page, '', slow.handler);
   await needSiteFont(page);
-  await page.evaluate(() => { (window as any).retromidi.model.remembersLevels = false; });
   await dropFixture(page, 'dual.mid');
   await expect.poll(async () => (await look(page)).state).toBe('playing');
   await page.keyboard.press('3');
@@ -126,7 +125,6 @@ test('after the first download failed, choosing Windows 98 tries again and the s
   await openApp(page); // the startup download gets a 404
   await needSiteFont(page);
   await expect.poll(async () => (await look(page)).loading).toBe(false);
-  await page.evaluate(() => { (window as any).retromidi.model.remembersLevels = false; });
   await dropFixture(page, 'dual.mid');
   await expect.poll(async () => (await look(page)).playing, { timeout: 30_000 }).toBe(0);
   const slow = held(serveSiteFont);
@@ -211,7 +209,6 @@ test('a sound font dropped while GM.SF2 loads wins over it', async ({ page }) =>
 test('a dropped GM.SF2 plays Windows 98, is remembered, and exports like the Mac', async ({ page }) => {
   test.skip(!matches, 'set RETROMIDI_SF2 to the gm.sf2 in golden.json');
   await openApp(page);
-  await page.evaluate(() => { (window as any).retromidi.model.remembersLevels = false; });
   await dropFixture(page, 'dual.mid');
   await page.keyboard.press('3');
   await expect.poll(async () => (await look(page)).dialog).toBe('MessageBox');

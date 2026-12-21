@@ -18,7 +18,6 @@ const state = (page: Page) => page.evaluate(() => {
 
 test.beforeEach(async ({ page }) => {
   await openApp(page);
-  await page.evaluate(() => { (window as any).retromidi.model.remembersLevels = false; });
 });
 
 test('dropping a file plays it; buttons, track and radios work', async ({ page }) => {

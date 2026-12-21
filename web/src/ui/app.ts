@@ -370,7 +370,26 @@ export class App implements Host {
     this.windows.push(layer);
   }
 
+  // Start the small MIDI downloads when the album opens. A double-click can
+  // reuse the bytes or join the same request. A failed prefetch can be retried.
+  private downloads = new WeakMap<Sample, Promise<Uint8Array>>();
+
+  private sampleBytes(song: Sample) {
+    const pending = this.downloads.get(song);
+    if (pending) return pending;
+    const request = fetch(song.url).then(async res => {
+      if (!res.ok) throw new Error(`the server answered ${res.status}`);
+      return new Uint8Array(await res.arrayBuffer());
+    });
+    this.downloads.set(song, request);
+    request.catch(() => this.downloads.delete(song));
+    return request;
+  }
+
   private openFolder(album: SampleFolder | null) {
+    if (album && SAMPLES.includes(album)) {
+      for (const song of album.songs) void this.sampleBytes(song);
+    }
     this.view.closeMenu();
     const existing = this.windows.find(l => l instanceof FolderLayer && l.folder.album === album);
     const minimized = this.minimizedFolders.get(album);
@@ -528,9 +547,7 @@ export class App implements Host {
     this.redraw();
     let bytes: Uint8Array;
     try {
-      const res = await fetch(s.url);
-      if (!res.ok) throw new Error(`the server answered ${res.status}`);
-      bytes = new Uint8Array(await res.arrayBuffer());
+      bytes = await this.sampleBytes(s);
     } catch (e) {
       if (seq !== this.openSeq) return;
       const why = e instanceof TypeError ? 'the connection failed' : e instanceof Error ? e.message : String(e);
@@ -1040,7 +1057,7 @@ export class App implements Host {
       } catch (e) {
         if (seq === this.openSeq) fail(midi, e);
       }
-      // Opening the song replaced the font's message; it matters more than the level check.
+      // Restore the sound font notice after opening the song.
       if (fontNews && fseq === this.fontSeq) fontNews();
     }
     this.redraw();

@@ -1,7 +1,5 @@
-// Background work on a pool of workers: song level measurements (LevelScanner in SongLevel.swift),
-// FM seek limits and exports. The measurement the listener is waiting for goes first.
-import { slices } from '../core/level';
-import type { MapperMode, MIDIFile } from '../core/midi';
+// Sound font validation and WAV export run independently of playback.
+import type { MapperMode } from '../core/midi';
 import type { ROMs } from '../store/roms';
 import { Profile } from '../core/profile';
 import type { SoundFont } from '../store/soundfont';
@@ -14,46 +12,16 @@ type Result = Extract<FromWorker, { type: 'result' }>;
 interface Task {
   id: number;
   body: TaskBody;
-  urgent: () => boolean;
   /** The sound font the task needs installed (Windows 98 work only; undefined: doesn't matter). */
   font: SoundFont | null | undefined;
   progress?: (done: number) => void;
   done: (m: Result) => void;
-  /** True once nobody wants the result: the task is dropped, or its worker stopped. */
-  cancelled: () => boolean;
 }
 
 interface Slot {
   w: Worker;
   task: Task | null;
   fontId: string | null; // the sound font installed in this worker
-}
-
-export class LevelJob {
-  urgent: boolean;
-  cancelled = false;
-  private peak = 0;
-  private failure: string | null = null;
-  private pending: number;
-
-  constructor(urgent: boolean, slices: number, private pool: WorkerPool) {
-    this.urgent = urgent;
-    this.pending = slices;
-  }
-
-  cancel() {
-    this.cancelled = true;
-    this.pool.dropCancelled();
-  }
-
-  /** Returns the song's result once every slice has reported. */
-  report(m: Result): { peak: number } | { error: string } | null {
-    if (m.error !== undefined) this.failure ??= m.error;
-    else this.peak = Math.max(this.peak, m.peak ?? 0);
-    this.pending -= 1;
-    if (this.pending > 0) return null;
-    return this.failure !== null ? { error: this.failure } : { peak: this.peak };
-  }
 }
 
 export class WorkerPool {
@@ -63,9 +31,7 @@ export class WorkerPool {
   /** The sound font in use; idle workers holding any other one let it go. */
   private currentFont: string | null = null;
 
-  constructor(private wasm: ArrayBuffer, size = Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 4) - 1))) {
-    for (let i = 0; i < size; i++) this.slots.push(this.startWorker());
-  }
+  constructor(private wasm: ArrayBuffer, private size = 2) {}
 
   /** Starts a worker in `slot` (a new one by default). */
   private startWorker(slot: Slot = { w: null as unknown as Worker, task: null, fontId: null }): Slot {
@@ -101,15 +67,12 @@ export class WorkerPool {
   }
 
   private enqueue(t: Omit<Task, 'id'>) {
+    // Do not compete with the playback worker for network or CPU at startup.
+    if (this.slots.length < this.size && this.slots.every(slot => slot.task)) {
+      this.slots.push(this.startWorker());
+    }
     this.queue.push({ ...t, id: this.nextId++ });
     this.dispatch();
-  }
-
-  /** Forgets queued tasks nobody wants any more, and stops workers still running them (a slice of
-   *  a long song can take seconds; the next song shouldn't wait for it). */
-  dropCancelled() {
-    this.queue = this.queue.filter(t => !t.cancelled());
-    for (const slot of this.slots) if (slot.task?.cancelled()) this.retire(slot, null);
   }
 
   /** Says which sound font is current, so workers holding an older one can free it. */
@@ -128,8 +91,7 @@ export class WorkerPool {
         }
         continue;
       }
-      const i = Math.max(0, this.queue.findIndex(t => t.urgent()));
-      const [task] = this.queue.splice(i, 1);
+      const task = this.queue.shift()!;
       if (task.font !== undefined && slot.fontId !== (task.font?.id ?? null)) {
         slot.w.postMessage({ type: 'sf2', bytes: task.font?.bytes ?? null, fontId: task.font?.id ?? null } satisfies ToWorker);
         slot.fontId = task.font?.id ?? null;
@@ -139,56 +101,21 @@ export class WorkerPool {
     }
   }
 
-  /** Measures a song's peak on one hardware/mapper combination. `completion` isn't called if the
-   *  job is cancelled. */
-  measure(file: Uint8Array, midi: MIDIFile, profile: Profile, mapper: MapperMode, font: SoundFont | null,
-    urgent: boolean, completion: (job: LevelJob, result: { peak: number } | { error: string }) => void): LevelJob {
-    const parts = slices(midi.duration);
-    const job = new LevelJob(urgent, parts.length, this);
-    for (const slice of parts) {
-      this.enqueue({
-        body: { type: 'slice', file, profile, mapper, slice },
-        urgent: () => job.urgent,
-        font: profile === Profile.Win98 ? font : undefined,
-        cancelled: () => job.cancelled,
-        done: m => {
-          if (job.cancelled) return;
-          const total = job.report(m);
-          if (total) completion(job, total);
-        },
-      });
-    }
-    return job;
-  }
-
-  /** The furthest point an FM engine can seek to in `file` under `mapper` (see adlSeekLimit).
-   *  Never settles if `signal` aborts first. */
-  seekLimit(file: Uint8Array, mapper: MapperMode, signal: AbortSignal): Promise<number | null> {
-    signal.addEventListener('abort', () => this.dropCancelled(), { once: true });
-    return new Promise(resolve => this.enqueue({
-      body: { type: 'probe', file, mapper }, urgent: () => true, font: undefined,
-      cancelled: () => signal.aborted,
-      done: m => resolve(m.seekLimit ?? null),
-    }));
-  }
-
   /** Checks that FluidSynth can load a sound font. Resolves with why not, or null. */
   checkFont(bytes: Uint8Array): Promise<string | null> {
     return new Promise(resolve => this.enqueue({
-      body: { type: 'checkFont', bytes }, urgent: () => true, font: undefined, cancelled: () => false,
+      body: { type: 'checkFont', bytes }, font: undefined,
       done: m => resolve(m.error ?? null),
     }));
   }
 
   /** Renders a song to WAV bytes. */
-  export(file: Uint8Array, profile: Profile, mapper: MapperMode, cheapSpeakers: boolean, peak: number | null,
+  export(file: Uint8Array, profile: Profile, mapper: MapperMode, cheapSpeakers: boolean,
     font: SoundFont | null, progress: (done: number) => void, roms?: ROMs): Promise<Uint8Array> {
     return new Promise((resolve, reject) => this.enqueue({
-      body: { type: 'export', file, profile, mapper, cheapSpeakers, peak, roms },
-      urgent: () => true,
+      body: { type: 'export', file, profile, mapper, cheapSpeakers, roms },
       font: profile === Profile.Win98 ? font : undefined,
       progress,
-      cancelled: () => false,
       done: m => (m.wav ? resolve(m.wav) : reject(new Error(m.error ?? 'Export failed'))),
     }));
   }

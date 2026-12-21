@@ -5,20 +5,44 @@ import type { MapperMode } from '../core/midi';
 import type { CanvasService } from './canvas-service';
 import { Profile } from '../core/profile';
 import type { FromWorklet, ToWorklet } from './protocol';
+import type { Command } from './playback-worker';
 import workletUrl from './worklet?worker&url';
 
 export const SAMPLE_RATE = 44100;
 
-export class AudioOut {
+export interface Source { file: Uint8Array; mapper: MapperMode; profile: Profile; gain: number | null }
+
+export class SynthOutput {
   canvas?: CanvasService;
   onStreamError?: (message: string) => void;
+
+  constructor(wasm: ArrayBuffer, protected synth: Worker) {
+    this.synth.postMessage({ type: 'init', wasm } satisfies Command);
+    this.synth.onerror = e => this.onStreamError?.(e.message || 'Playback worker failed');
+  }
+
+  setSoundFont(bytes: Uint8Array | null) { this.synth.postMessage({ type: 'sf2', bytes } satisfies Command); }
+
+  protected connect(source: Source, position: number) {
+    const { file, mapper, profile, gain } = source;
+    if (profile === Profile.SoundCanvas) {
+      this.synth.postMessage({ type: 'stop' } satisfies Command);
+      return this.canvas!.connect(file, mapper, position);
+    }
+    const { port1, port2 } = new MessageChannel();
+    this.synth.postMessage({ type: 'start', file, mapper, profile, gain, position, port: port1 } satisfies Command, [port1]);
+    return port2;
+  }
+}
+
+export class AudioOut extends SynthOutput {
   get underruns() { return this.status?.underruns ?? 0; }
   readonly ctx: AudioContext;
   private node: AudioWorkletNode | null = null;
   private ready: Promise<void>;
   private seq = 0;
   private gen = 0; // seq of the last load, clear or seek (see 'finished' in protocol.ts)
-  private lastLoad: { seq: number; file: Uint8Array; mapper: MapperMode; profile: Profile } | null = null;
+  private lastLoad: (Source & { seq: number }) | null = null;
   /** The hardware of the renderer the worklet built last (for tests and diagnostics). */
   loadedProfile: Profile | null = null;
   private status: Extract<FromWorklet, { type: 'status' }> | null = null;
@@ -28,7 +52,8 @@ export class AudioOut {
   private loadErrors = new Map<number, (error: string | null) => void>();
   private out: GainNode;
 
-  constructor(wasm: ArrayBuffer) {
+  constructor(wasm: ArrayBuffer, synth: Worker) {
+    super(wasm, synth);
     this.ctx = new AudioContext({ sampleRate: SAMPLE_RATE, latencyHint: 'playback' });
     this.out = new GainNode(this.ctx);
     this.out.connect(this.ctx.destination);
@@ -78,21 +103,18 @@ export class AudioOut {
 
   setMuted(muted: boolean) { this.out.gain.value = muted ? 0 : 1; }
 
-  setSoundFont(bytes: Uint8Array | null) { this.send({ type: 'sf2', bytes }); }
-
-  /** Builds and swaps in a renderer. Resolves with an error message if it couldn't be built, in
-   *  which case the worklet keeps whatever it had. */
-  load(file: Uint8Array, profile: Profile, mapper: MapperMode, gain: number, position: number, playing: boolean,
-    duration: number, seekLimit: number | null): Promise<string | null> {
+  /** Installs the stream. Errors during synthesis arrive separately via onStreamError. */
+  load(file: Uint8Array, profile: Profile, mapper: MapperMode, gain: number | null, position: number, playing: boolean,
+    duration: number): Promise<string | null> {
     const seq = ++this.seq;
     this.gen = seq;
     this.finished = false;
     this.expected = { seq, position, duration, hasRenderer: true };
-    this.lastLoad = { seq, file, mapper, profile };
+    this.lastLoad = { seq, file, mapper, profile, gain };
     const result = new Promise<string | null>(resolve => this.loadErrors.set(seq, resolve));
-    const stream = profile === Profile.SoundCanvas ? this.canvas!.connect(file, mapper, position) : undefined;
-    this.send({ type: 'load', seq, file, profile, mapper, gain, position, duration, stream, playing, seekLimit },
-      stream ? [stream] : []);
+    const stream = this.connect(this.lastLoad, position);
+    this.send({ type: 'load', seq, profile, gain: profile === Profile.SoundCanvas ? gain! : 1,
+      position, duration, stream, playing }, [stream]);
     return result;
   }
 
@@ -102,13 +124,8 @@ export class AudioOut {
     this.finished = false;
     this.expected = { seq, position: null, duration: null, hasRenderer: false };
     this.lastLoad = null;
+    this.synth.postMessage({ type: 'stop' } satisfies Command);
     this.send({ type: 'clear', seq });
-  }
-
-  /** Hands the playing FM renderer a seek limit that arrived after it was loaded. */
-  provideSeekLimit(file: Uint8Array, mapper: MapperMode, seconds: number) {
-    const l = this.lastLoad;
-    if (l && l.file === file && l.mapper === mapper) this.send({ type: 'seekLimit', load: l.seq, seconds });
   }
 
   get hasRenderer(): boolean { return this.expected?.hasRenderer ?? this.status?.hasRenderer ?? false; }
@@ -139,9 +156,8 @@ export class AudioOut {
     this.gen = seq;
     this.finished = false;
     this.expected = { seq, position: seconds, duration: this.duration, hasRenderer: true };
-    const load = this.lastLoad;
-    const stream = load?.profile === Profile.SoundCanvas ? this.canvas!.connect(load.file, load.mapper, seconds) : undefined;
-    this.send({ type: 'seek', seq, seconds, resume, stream }, stream ? [stream] : []);
+    const stream = this.connect(this.lastLoad!, seconds);
+    this.send({ type: 'seek', seq, seconds, resume, stream }, [stream]);
   }
 
   takeFinished(): boolean {
