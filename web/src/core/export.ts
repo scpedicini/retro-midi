@@ -10,7 +10,7 @@ import { WavWriter } from './wav';
 
 export const SAMPLE_RATE = 44100;
 
-/** The song's peak, measured slice by slice on this thread (the app spreads slices over workers). */
+/** The song's peak, measured slice by slice on this thread. */
 export function measurePeak(E: Engines, midi: MIDIFile, profile: Profile, mapper: MapperMode,
   hasSoundFont: boolean): number {
   const smf = midi.smfData(mapper);

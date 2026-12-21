@@ -20,3 +20,6 @@ if (early) app.openFiles(early);
 // For the browser tests.
 (window as unknown as { retromidi: unknown }).retromidi = { model, app };
 document.body.dataset.ready = 'true';
+if (new URLSearchParams(location.search).has('audioDebug')) {
+  void import('./audio/diagnostics').then(m => m.showAudioDiagnostics(model));
+}

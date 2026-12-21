@@ -38,8 +38,7 @@ async function dblclick(page: Page, which: 'icon' | 'window', bx: number, by: nu
 test.beforeEach(async ({ page }) => {
   await openApp(page);
   await page.evaluate(() => {
-    const { model, app } = (window as any).retromidi;
-    model.remembersLevels = false;
+    const { app } = (window as any).retromidi;
     app.setSamples([{
       title: 'Sample MIDIs',
       songs: [

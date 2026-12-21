@@ -53,10 +53,12 @@ Drag a `.mid`, `.midi`, `.rmi` or `.kar` file onto the window. You can switch ha
 - Space plays and pauses, 1–4 pick the hardware, S toggles the speakers, and the left and right arrows skip 5 seconds.
 - Cheap speakers imitates mid-90s plastic desktop speakers: no bass below about 170 Hz, dull highs, a honky midrange and a little distortion.
 - The Mapper menu picks which channels play, like Windows' MIDI Mapper did. Old Microsoft-style files hold the song twice, a full arrangement on channels 1-10 and a cut-down one on 13-16. Auto plays the cut-down one on Windows 3.1 and the full one otherwise. Ordinary files always play all 16 channels.
-- File > Export WAV saves what you hear to a file.
+- File > Export WAV renders the song with the selected hardware, mapper and speaker settings.
 - The ▲ button in the title bar switches between 2x and 3x pixels.
 
-The Sound Canvas plays at a fixed gain without scanning the song. In the Windows modes, the first time you play a song, RetroMIDI renders it silently (it takes a fraction of a second) to find its loudest moment, and turns it down only if it would clip. It remembers the result, and measures the other two hardware settings right after, so switching is instant. There's no limiter or compressor, so the synths keep their own sound and dynamics.
+The Sound Canvas plays at a fixed gain. In the Windows modes, the Mac app measures the loudest moment before playback and remembers the result. WAV export also uses a single volume setting for the whole song.
+
+The web player starts without scanning the song. Bundled tracks come with levels measured for their presets. For other files or settings, the player looks about 46 ms ahead and lowers the volume when a louder passage would exceed the peak target. Earlier passages can sound louder than in the WAV export.
 
 ## Build from source
 

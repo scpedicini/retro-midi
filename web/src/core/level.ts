@@ -1,4 +1,4 @@
-// Each song plays at one constant gain, like a volume knob set once before pressing play.
+// Offline measurement for WAV export and bundled presets. Live playback also uses songGain for new peaks.
 // Port of SongLevel.swift; see there for the reasoning.
 import type { Engines } from '../../engines/dist/engines.mjs';
 import { makeEngine, MAX_FRAMES } from './engines';

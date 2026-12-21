@@ -1,18 +1,13 @@
 // Messages between the page and the audio worklet.
-import type { MapperMode } from '../core/midi';
 import type { Profile } from '../core/profile';
 
 export type ToWorklet =
-  | { type: 'sf2'; bytes: Uint8Array | null }
-  /** Builds a renderer for `file` and swaps it in (the old one stays if building fails). */
-  | { type: 'load'; seq: number; file: Uint8Array; profile: Profile; mapper: MapperMode; gain: number;
-      position: number; duration: number; stream?: MessagePort; playing: boolean; seekLimit: number | null }
+  | { type: 'load'; seq: number; profile: Profile; gain: number;
+      position: number; duration: number; stream: MessagePort; playing: boolean }
   | { type: 'clear'; seq: number }
   | { type: 'playing'; seq: number; playing: boolean }
-  | { type: 'seek'; seq: number; seconds: number; stream?: MessagePort; resume: boolean }
-  | { type: 'speakers'; on: boolean }
-  /** The FM seek limit for the renderer built by load `load`, if it's still the one playing. */
-  | { type: 'seekLimit'; load: number; seconds: number };
+  | { type: 'seek'; seq: number; seconds: number; stream: MessagePort; resume: boolean }
+  | { type: 'speakers'; on: boolean };
 
 export type FromWorklet =
   | { type: 'ready' }

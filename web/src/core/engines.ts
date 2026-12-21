@@ -19,8 +19,6 @@ export interface SynthEngine {
    *  Returns how many frames were produced; 0 means the song (including its release tail) is over. */
   render(frames: number): number;
   seek(seconds: number): void;
-  /** FM only: the seek limit, worked out elsewhere after the engine was built (see adlSeekLimit). */
-  provideSeekLimit?(seconds: number): void;
   /** The output of the last render; valid until the next call into the module. */
   left(): Float32Array;
   right(): Float32Array;
@@ -61,7 +59,7 @@ function copyIn(E: Engines, bytes: Uint8Array): number {
 /** libADLMIDI wraps to 0:00 when asked to seek past the song's last event, which can sit a
  *  second or more before its reported length. Finds the furthest point that seeks correctly, on a
  *  device of its own: seeking leaves programs behind that rewinding doesn't clear. It takes a
- *  while on long files, so the app does it in a worker and passes the result in. */
+ *  while on long files, so only do this on demand in a worker. */
 export function adlSeekLimit(E: Engines, smf: Uint8Array, sampleRate: number): number | null {
   const probe = E._adl_init(sampleRate);
   if (!probe) return null;
@@ -83,15 +81,14 @@ export function adlSeekLimit(E: Engines, smf: Uint8Array, sampleRate: number): n
   }
 }
 
-/** `seekLimit` is adlSeekLimit's result for `smf` if already known (FM modes only). */
 export function makeEngine(E: Engines, profile: Profile, midi: MIDIFile, smf: Uint8Array, sampleRate: number,
-  hasSoundFont: boolean, seekLimit: number | null = null): SynthEngine {
+  hasSoundFont: boolean): SynthEngine {
   if (profile === Profile.SoundCanvas) throw new EngineError('Sound Canvas needs its own worker');
   if (profile === Profile.Win98) {
     if (!hasSoundFont) throw new EngineError('Windows 98 mode needs GM.SF2: use File > Locate GM.SF2...');
     return new FluidEngine(E, midi, smf, sampleRate);
   }
-  return new ADLEngine(E, smf, profile, sampleRate, seekLimit);
+  return new ADLEngine(E, smf, profile, sampleRate);
 }
 
 // OPL FM through libADLMIDI
@@ -103,8 +100,9 @@ export class ADLEngine implements SynthEngine {
   private ended = false;
   private pendingSeek: number | null = null; // applied at the start of the next block
 
-  constructor(private E: Engines, private smf: Uint8Array, profile: Profile, private sampleRate: number,
-    private seekLimit: number | null = null) {
+  seekLimit: number | null = null;
+
+  constructor(private E: Engines, private smf: Uint8Array, profile: Profile, private sampleRate: number) {
     // shim.c applies the bank, volume model and emulator the Mac app uses for this profile.
     const dev = E._rm_adl_new(sampleRate, profile === Profile.Win31 ? 0 : 1);
     if (!dev) throw new EngineError('libADLMIDI failed to start');
@@ -131,8 +129,6 @@ export class ADLEngine implements SynthEngine {
     this.seekLimit ??= adlSeekLimit(this.E, this.smf, this.sampleRate) ?? this.E._adl_totalTimeLength(this.dev);
     return this.seekLimit;
   }
-
-  provideSeekLimit(seconds: number) { this.seekLimit ??= seconds; }
 
   get position() { return this.pendingSeek ?? this.E._adl_positionTell(this.dev); }
   get duration() { return this.E._adl_totalTimeLength(this.dev); }

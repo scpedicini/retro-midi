@@ -1,23 +1,18 @@
-// App state: the loaded file, the chosen hardware, and transport. Port of PlayerModel in
-// Player.swift; the comments there explain the level-measuring choreography.
+import levels from './album-levels.json';
 import { CanvasService } from './audio/canvas-service';
 import { loadROMs, saveROMs, verifyROMs, type ROMs } from './store/roms';
-import { AudioOut } from './audio/out';
-import { type LevelJob, WorkerPool } from './audio/pool';
+import type { MediaOut } from './audio/media-out';
+import type { AudioOut } from './audio/out';
+import { WorkerPool } from './audio/pool';
 import { songGain } from './core/level';
 import { MapperMode, MIDIFile } from './core/midi';
-import { maxGain, Profile, PROFILES, shortName } from './core/profile';
-import { levelStore, settings } from './store/settings';
+import { maxGain, Profile, shortName } from './core/profile';
+import { settings } from './store/settings';
 import { FontDownload, saveSoundFont, SOUND_FONT_SOURCES, type SoundFont, sha256Hex } from './store/soundfont';
 import type { Preset } from './samples';
 
 export type State = 'empty' | 'stopped' | 'playing' | 'paused';
 
-type LevelKey = string; // `${profile}|${mapper}`
-const levelKey = (p: Profile, m: MapperMode): LevelKey => `${p}|${m}`;
-const keyProfile = (k: LevelKey) => Number(k.split('|')[0]) as Profile;
-
-const SCANNING_TEXT = "Checking the song's level...";
 const LOWERED_TEXT = 'Volume lowered';
 const LOADING_FONT_TEXT = 'Loading GM.SF2...';
 const NEEDS_FONT_TEXT = 'Windows 98 mode needs GM.SF2: use File > Locate GM.SF2...';
@@ -41,19 +36,9 @@ export class PlayerModel {
   /** The download of GM.SF2 while it runs (how far it has got). */
   fontDownload: FontDownload | null = null;
   private fontFetch: Promise<string | null> | null = null;
-  /** FM seek limits for the loaded file, by mapper (worked out in a worker; see adlSeekLimit). */
-  private seekLimits = new Map<MapperMode, Promise<number | null>>();
-  private knownSeekLimits = new Map<MapperMode, number | null>();
-  private probes = new AbortController(); // aborted when another file is opened
+  private announced: string | null = null;
 
-  private peaks = new Map<LevelKey, number>(); // measured for the loaded file
-  private scans = new Map<LevelKey, LevelJob>(); // measurements still running
-  private unmeasurable = new Set<LevelKey>(); // failed in the background; retried when wanted
-  private announced: LevelKey | null = null; // the turned-down notice was shown for this
-  /** Levels are remembered between visits; tests turn this off to exercise measuring. */
-  remembersLevels = true;
-
-  constructor(readonly out: AudioOut, readonly pool: WorkerPool) {
+  constructor(readonly out: AudioOut | MediaOut, readonly pool: WorkerPool) {
     this.profile = clampEnum(settings.int('profile', Profile.Win31), 3) as Profile;
     this.mapper = clampEnum(settings.int('mapper', MapperMode.Auto), 3) as MapperMode;
     this.cheapSpeakers = settings.bool('cheapSpeakers');
@@ -168,30 +153,7 @@ export class PlayerModel {
     this.baseName = name.replace(/\.[^.]*$/, '') || 'song';
     this.fileDigest = digest;
     this.announced = null;
-    this.forgetLevels(() => true);
-    this.seekLimits.clear();
-    this.knownSeekLimits.clear();
-    this.probes.abort();
-    this.probes = new AbortController();
-    if (this.profile !== Profile.SoundCanvas) {
-      const modes = [m.resolve(this.mapper, Profile.Win31), m.resolve(this.mapper, Profile.Win95)];
-      for (const mapper of new Set(modes)) this.findSeekLimit(m, mapper);
-    }
     this.rebuild(0, 'playing');
-  }
-
-  private findSeekLimit(m: MIDIFile, mapper: MapperMode): Promise<number | null> {
-    let probe = this.seekLimits.get(mapper);
-    if (!probe) {
-      probe = this.pool.seekLimit(m.smf, mapper, this.probes.signal);
-      this.seekLimits.set(mapper, probe);
-      probe.then(limit => {
-        if (this.midi !== m) return;
-        this.knownSeekLimits.set(mapper, limit);
-        if (limit !== null) this.out.provideSeekLimit(m.smf, mapper, limit);
-      });
-    }
-    return probe;
   }
 
   /** Sets what the window shows without saving it as the visitor's settings (for UI snapshots). */
@@ -208,25 +170,10 @@ export class PlayerModel {
     this.state = 'stopped';
   }
 
-  private currentKey(m: MIDIFile): LevelKey { return levelKey(this.profile, m.resolve(this.mapper, this.profile)); }
-
-  /** Where this song's level is kept between visits. Windows 98 levels also depend on the sound font. */
-  private storeID(key: LevelKey): string | null {
-    if (!this.remembersLevels || !this.fileDigest) return null;
-    const id = `${this.fileDigest}|${key}`;
-    if (keyProfile(key) === Profile.Win31) return id + '|opl2-v3';
-    if (keyProfile(key) !== Profile.Win98) return id;
-    return this.soundFont ? `${id}|${this.soundFont.id}` : null;
-  }
-
-  private knownPeak(key: LevelKey): number | null {
-    const known = this.peaks.get(key);
-    if (known !== undefined) return known;
-    const id = this.storeID(key);
-    const stored = id ? levelStore.peak(id) : null;
-    if (stored === null) return null;
-    this.peaks.set(key, stored);
-    return stored;
+  // Only use a bundled measurement for the exact MIDI, arrangement, device and sound bank.
+  private levelKey(m: MIDIFile) {
+    const font = this.profile === Profile.Win98 ? this.soundFont?.id : '';
+    return [this.fileDigest, this.profile, m.resolve(this.mapper, this.profile), font].join('|');
   }
 
   /** Builds the renderer for the current settings (see PlayerModel.rebuild in Player.swift). */
@@ -248,7 +195,7 @@ export class PlayerModel {
     }
     if (this.profile === Profile.Win98 && !this.soundFont) {
       if (this.fontDownload) {
-        // It's on its way: wait for it as for a level (useSoundFont reloads when it's here).
+        // useSoundFont reloads when the download completes.
         if (!(keepingAudio && this.out.hasRenderer)) {
           this.out.clear();
           this.pausedAt = pos;
@@ -256,60 +203,34 @@ export class PlayerModel {
         }
         this.flash(LOADING_FONT_TEXT, 600);
       } else {
-        // Nothing to measure or play without the sound font.
+        // Nothing to play without the sound font.
         this.failed(pos, NEEDS_FONT_TEXT);
       }
-      this.measureOtherHardware(m);
       return;
     }
-    const key = this.currentKey(m);
-    const peak = this.profile === Profile.SoundCanvas ? 0 : this.knownPeak(key);
-    if (peak === null) {
-      if (!(keepingAudio && this.out.hasRenderer)) {
-        this.out.clear();
-        this.pausedAt = pos;
-        this.state = next;
-      }
-      this.measureLevel(m, key, true);
-      this.flash(SCANNING_TEXT, 600); // (replacing LOADING_FONT_TEXT, if the font just came)
-      this.measureOtherHardware(m);
-      return;
-    }
-    const gain = this.profile === Profile.SoundCanvas ? maxGain(this.profile) : songGain(this.profile, peak);
+    const key = this.levelKey(m);
+    const peak = (levels as Record<string, number>)[key];
+    const gain = this.profile === Profile.SoundCanvas ? maxGain(this.profile)
+      : peak === undefined ? null : songGain(this.profile, peak);
     const mapper = m.resolve(this.mapper, this.profile);
-    if (this.profile < Profile.Win98 && !this.knownSeekLimits.has(mapper)) {
-      const probe = this.findSeekLimit(m, mapper);
-      if (pos > 0.05) {
-        // Starting mid-song seeks at once, and without the limit the audio thread would work it
-        // out itself. Wait for the worker instead; whatever is playing carries on meanwhile.
-        probe.then(() => {
-          if (seq !== this.loadSeq || this.midi !== m) return;
-          if (keepingAudio) this.reloadKeepingPosition();
-          else this.rebuild(pos, next);
-        });
-        return;
-      }
-    }
     this.out.start();
     this.out.setCheapSpeakers(this.cheapSpeakers);
-    this.out.load(m.smf, this.profile, mapper, gain, pos, next === 'playing', m.duration,
-      this.knownSeekLimits.get(mapper) ?? null)
+    this.out.load(m.smf, this.profile, mapper, gain, pos, next === 'playing', m.duration)
       .then(error => {
         if (error !== null && seq === this.loadSeq && this.midi === m) this.failed(this.position, error);
       });
     this.pausedAt = pos;
     this.state = next;
-    if (this.flashText === SCANNING_TEXT || this.flashText === LOADING_FONT_TEXT) this.clearFlash();
+    if (this.flashText === LOADING_FONT_TEXT) this.clearFlash();
     if (this.announced !== key) {
       this.announced = key;
       const mg = maxGain(this.profile);
-      if (gain < Math.fround(mg)) {
+      if (gain !== null && gain < Math.fround(mg)) {
         this.flash(`${LOWERED_TEXT} ${(20 * Math.log10(mg / gain)).toFixed(0)} dB: this song would clip`);
       } else if (this.flashText?.startsWith(LOWERED_TEXT)) {
         this.clearFlash(); // that notice was about the previous hardware
       }
     }
-    this.measureOtherHardware(m);
   }
 
   private failed(pos: number, message: string) {
@@ -317,59 +238,6 @@ export class PlayerModel {
     this.pausedAt = pos;
     this.state = 'stopped';
     this.flash(message, 8);
-  }
-
-  // Song level
-
-  private measureLevel(m: MIDIFile, key: LevelKey, urgent: boolean) {
-    if (urgent) {
-      for (const [other, job] of this.scans) if (other !== key && job.urgent) job.urgent = false;
-    }
-    const running = this.scans.get(key);
-    if (running) {
-      if (urgent && !running.urgent) running.urgent = true;
-      return;
-    }
-    const [p, mapper] = key.split('|').map(Number) as [Profile, MapperMode];
-    this.scans.set(key, this.pool.measure(m.smf, m, p, mapper, this.soundFont, urgent,
-      (job, result) => this.levelMeasured(result, key, job)));
-  }
-
-  private measureOtherHardware(m: MIDIFile) {
-    for (const p of PROFILES) {
-      if (p === Profile.SoundCanvas || p === this.profile || (p === Profile.Win98 && !this.soundFont)) continue;
-      const key = levelKey(p, m.resolve(this.mapper, p));
-      if (this.knownPeak(key) === null && !this.unmeasurable.has(key)) this.measureLevel(m, key, false);
-    }
-  }
-
-  private levelMeasured(result: { peak: number } | { error: string }, key: LevelKey, job: LevelJob) {
-    const m = this.midi;
-    if (this.scans.get(key) !== job || !m) return; // the file changed meanwhile
-    this.scans.delete(key);
-    const wanted = key === this.currentKey(m);
-    if (wanted && this.flashText === SCANNING_TEXT) this.clearFlash();
-    if ('peak' in result) {
-      this.peaks.set(key, result.peak);
-      this.unmeasurable.delete(key);
-      const id = this.storeID(key);
-      if (id) levelStore.save(result.peak, id);
-      if (wanted) this.reloadKeepingPosition();
-    } else {
-      if (!wanted) { this.unmeasurable.add(key); return; }
-      this.failed(this.position, result.error);
-    }
-  }
-
-  /** Drops measured levels (and stops running measurements) for the matching hardware. */
-  private forgetLevels(match: (p: Profile) => boolean) {
-    for (const [key, job] of [...this.scans]) {
-      if (match(keyProfile(key))) { job.cancel(); this.scans.delete(key); }
-    }
-    for (const key of [...this.peaks.keys()]) if (match(keyProfile(key))) this.peaks.delete(key);
-    for (const key of [...this.unmeasurable]) if (match(keyProfile(key))) this.unmeasurable.delete(key);
-    const waiting = this.midi ? this.scans.has(this.currentKey(this.midi)) : false;
-    if (!waiting && this.flashText === SCANNING_TEXT) this.clearFlash();
   }
 
   // Transport
@@ -437,7 +305,6 @@ export class PlayerModel {
     this.soundFont = font;
     this.out.setSoundFont(font?.bytes ?? null);
     this.pool.setCurrentFont(font?.id ?? null);
-    this.forgetLevels(p => p === Profile.Win98);
     if (this.profile === Profile.Win98) this.reloadKeepingPosition();
   }
 
@@ -518,7 +385,7 @@ export class PlayerModel {
     }
     if (this.profile === Profile.SoundCanvas && !this.out.canvas) throw Error('Sound Canvas is starting');
     return this.pool.export(m.smf, this.profile, m.resolve(this.mapper, this.profile), this.cheapSpeakers,
-      this.knownPeak(this.currentKey(m)), this.soundFont, progress,
+      this.soundFont, progress,
       this.profile === Profile.SoundCanvas ? this.out.canvas?.roms : undefined);
   }
 }

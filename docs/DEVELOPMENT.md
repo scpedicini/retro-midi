@@ -98,6 +98,57 @@ pnpm test:browser               # Chromium, Firefox and WebKit
 sent to HTTPS, which audio needs off localhost (a self-signed certificate; the browser warns once per
 device). Behind it, Vite itself listens on 7725 on this computer only. The browser tests use 7723.
 
+### Web playback and first-visit testing
+
+Opening a bundled album starts fetching its MIDI files. A dedicated worker synthesizes Windows audio in
+128-frame calls and sends groups of 2,048 frames to the worklet. Playback starts once two groups arrive.
+Twelve groups can be in flight, about 557 ms at 44.1 kHz. The player requests more as it consumes them.
+Sound Canvas has its own worker and larger reserve. Pause and the speaker switch act in the worklet.
+A seek replaces the message channel so queued audio from the old position cannot play.
+
+The Windows presets use offline peaks from `web/src/album-levels.json`, keyed by MIDI digest, hardware,
+resolved mapper and (for Windows 98) sound font digest. From `web/`, run
+`UPDATE_ALBUM_LEVELS=1 RETROMIDI_SF2=/path/to/gm.sf2 pnpm test tests/unit/album-levels.test.ts`
+with the reference bank after changing the songs, presets or synthesizers. The test checks these levels
+without writing by default. Other combinations use one block of lookahead and reduce gain as needed.
+Export still measures the whole song for a constant gain.
+
+For on-device counters add `?audioDebug` to the URL. The readout is local and updates once a
+second. Stream gaps count times the worklet ran out of PCM since the last load or seek. Output
+gaps are browser-reported underrun events since the AudioContext was created, or n/a if
+unavailable. Watch for increases during the glitch. Neither counter measures Bluetooth packet
+loss. Media element playback instead shows the number of waiting events after startup.
+
+For a device check, open a fresh browser session on the phone, open Lands of Aeroth, and double-tap
+Final Showdown.MID. Listen for at least 15 seconds and repeat in the same session. Compare first play
+and replay. In the remote console, `retromidi.model.out.underruns` counts times the worklet ran out of
+queued audio since starting or seeking. Where supported, compare
+`retromidi.model.out.ctx.playbackStats?.toJSON()` before and after for output underruns.
+A desktop browser with a phone viewport still uses the desktop's audio hardware and scheduler.
+
+### Firefox on Android
+
+[Mozilla bug 2087144](https://bugzilla.mozilla.org/show_bug.cgi?id=2087144) reports audible output
+underruns even for a sine wave on Pixel phones. Firefox on Android therefore uses a plain audio
+element for playback and opens no AudioContext. The synth still renders on demand. A service worker
+at `/midi-stream.js` serves a single kind of request, `/_midi_stream/<random id>.wav`. Only the
+requesting tab can supply its samples. No MIDI or audio goes to the server or into a cache.
+The worker registers at the site root so it can serve media to the player at `/`.
+
+The media element buffers ahead. A change to Cheap speakers can take about 1.5 seconds to reach
+the output. The player uses the MIDI and synth duration because the streaming WAV header allows
+extra room for the release tail. On this route `retromidi.model.out.underruns` counts media
+waiting events after playback has started. It cannot see hardware underruns.
+
+Use a trusted HTTPS origin or localhost for the device test. Private browsing and a self-signed
+development certificate can disable service workers. Check `retromidi.model.out.audio` for the
+media element. If registration fails the app uses Web Audio. To compare with that path, open
+`/?audio=worklet` separately. Close Web Audio tabs and restart Firefox before testing the media
+path so an already active AudioContext cannot affect output. Listen past one minute, pause,
+resume and seek. Check the song plays through its release tail and returns to zero.
+
+### Web sound banks
+
 For Windows 98, **File > Locate GM.SF2** saves a copy in that browser for the current origin.
 Changing the protocol, host or port gives you separate storage. To test the automatic download,
 use a fresh browser profile and set `GM_SOURCE` in the Git-ignored `web/.env.development.local`.
@@ -224,11 +275,6 @@ To roll back, push an older commit that has the web version and this workflow:
   they met, so the limit can land a little past what a fresh seek handles.
 
 - If dropping channels joins two event gaps into one longer than 268 million ticks, the rewritten file is invalid. No real file has a gap that size.
-
-- The web version builds the Windows synths inside the audio thread, which takes 10 to 35 ms for ordinary files
-  but longer for very large ones (around 1 MB of MIDI). The audio can stutter for a moment when such a
-  file is loaded or the hardware is switched. The FM seek limit is already worked out in a worker for
-  this reason; the rest would need the engine built off the audio thread and handed over.
 
 - Re-running an old deploy run (Actions > Re-run) while a newer push's run is waiting replaces the
   waiting run (GitHub keeps one pending run per concurrency group). The old run then refuses to

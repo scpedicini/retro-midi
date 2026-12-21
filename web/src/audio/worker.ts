@@ -1,19 +1,13 @@
-// A background worker with its own WASM engines: measures song levels slice by slice, finds FM
-// seek limits and renders exports. The work LevelScanner and Exporter do on the Mac's background
-// threads.
 import createEngines, { type Engines } from '../../engines/dist/engines.mjs';
-import { adlSeekLimit, checkSoundFont, SOUND_FONT_PATH } from '../core/engines';
+import { checkSoundFont, SOUND_FONT_PATH } from '../core/engines';
 import { renderWav } from '../core/export';
-import { measureSlicePeak, type Slice } from '../core/level';
 import { type MapperMode, MIDIFile } from '../core/midi';
 import type { ROMs } from '../store/roms';
 import type { Profile } from '../core/profile';
 
 export type WorkerTask =
-  | { type: 'slice'; id: number; file: Uint8Array; profile: Profile; mapper: MapperMode; slice: Slice }
-  | { type: 'probe'; id: number; file: Uint8Array; mapper: MapperMode }
   | { type: 'export'; id: number; file: Uint8Array; profile: Profile; mapper: MapperMode; cheapSpeakers: boolean;
-      peak: number | null; roms?: ROMs }
+      roms?: ROMs }
   | { type: 'checkFont'; id: number; bytes: Uint8Array };
 
 export type ToWorker =
@@ -24,7 +18,7 @@ export type ToWorker =
 
 export type FromWorker =
   /** `fontId`: the sound font this worker actually holds now. */
-  | { type: 'result'; id: number; fontId: string | null; peak?: number; seekLimit?: number | null; wav?: Uint8Array;
+  | { type: 'result'; id: number; fontId: string | null; wav?: Uint8Array;
       error?: string }
   | { type: 'progress'; id: number; done: number };
 
@@ -66,21 +60,14 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
       return;
     }
     const midi = new MIDIFile(m.file);
-    if (m.type === 'slice') {
-      const peak = measureSlicePeak(E, midi, midi.smfData(m.mapper), m.profile, m.slice, 44100, hasSoundFont);
-      post({ type: 'result', id: m.id, peak });
-    } else if (m.type === 'probe') {
-      post({ type: 'result', id: m.id, seekLimit: adlSeekLimit(E, midi.smfData(m.mapper), 44100) });
-    } else {
-      let canvas;
-      if (m.roms) {
-        const { Device, CanvasEngine } = await import('../core/canvas');
-        canvas = new CanvasEngine(await Device.boot(m.roms), midi, m.mapper);
-      }
-      const { wav } = renderWav(E, midi, m.profile, m.mapper, m.cheapSpeakers, hasSoundFont, m.peak ?? undefined,
-        done => postRaw({ type: 'progress', id: m.id, done }), canvas);
-      post({ type: 'result', id: m.id, wav }, [wav.buffer]);
+    let canvas;
+    if (m.roms) {
+      const { Device, CanvasEngine } = await import('../core/canvas');
+      canvas = new CanvasEngine(await Device.boot(m.roms), midi, m.mapper);
     }
+    const { wav } = renderWav(E, midi, m.profile, m.mapper, m.cheapSpeakers, hasSoundFont, undefined,
+      done => postRaw({ type: 'progress', id: m.id, done }), canvas);
+    post({ type: 'result', id: m.id, wav }, [wav.buffer]);
   } catch (err) {
     post({ type: 'result', id: m.id, error: message(err) });
   }
