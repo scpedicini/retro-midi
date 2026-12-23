@@ -17,7 +17,7 @@ Quit RetroMIDI before rebuilding, because the build replaces the app it's runnin
 
 The version comes from git: a `vX.Y.Z` tag on the current commit, or `0.0.0` otherwise. `RETROMIDI_VERSION` overrides it. The build number is the commit count.
 
-`tests/smoke.sh` checks that the app links only macOS's own libraries, that its signature verifies, that it draws its window, and that both FM modes render sound from `tests/fixtures/scale.mid`.
+`tests/smoke.sh` checks that the app links only macOS's own libraries, that its signature verifies, that it draws its window, and that both FM modes and the PC speaker render sound from `tests/fixtures/scale.mid`.
 
 Set `RETROMIDI_SC55_ROMS` to a folder or ZIP containing the v1.21 ROM set to enable the
 Sound Canvas smoke checks. The CLI also accepts `--roms`. The app keeps its adopted copy in
@@ -39,6 +39,15 @@ a complete set. Both workflows run `scripts/check-no-roms.py` against the unpack
   Rapid restarts reuse the current device after reset and silent pre-roll. Each export boots a private
   device. Fixed gain is 1.8× after a 5 Hz DC blocker. See [the plan](PLAN-sc55.md) for measurements.
 
+- The IBM PC speaker is `Sources/CSpeakers/pcspeaker.c`, shared by both builds. It reads the mapped
+  MIDI file, chooses one timer divisor per 120 Hz tick (the tune, brief interruptions by other parts, pitch-slide drums),
+  counts the 8253 in integers, and runs the 5150's driver and cone at 176.4 kHz before filtering
+  down to 44.1 kHz. It uses only integer and double arithmetic with no maths library, so the Mac
+  and WebAssembly builds match. Fixed gain 1.0. The circuit and cone parameters live in
+  `scripts/pcspeaker-model.py`, which writes `Sources/CSpeakers/pcspeaker_model.h`; after changing
+  one, run `python3 -I scripts/pcspeaker-model.py`, rebuild both, and refresh the goldens. See
+  [the plan](PLAN-pc-speaker.md) for where each number comes from.
+
 The Mac and web builds share the FM setup in `Sources/CEngines/fm.h`. A single OPL2 in rhythm mode has six melodic voices. Windows 3.1 mode runs four emulated chips for 24 melodic voices, keeping all percussion on the first chip so closed hi-hats cut off open ones and toms retune the same rhythm section. The default MS AdLib allocation reuses released voices for the same instrument. Forcing OffDelay lets old bass notes build up during fast runs in Canyon. A 12 kHz low-pass filter models the card output even when the optional speaker effect is off.
 
 Both builds apply `scripts/adlmidi.patch` to a copy of the pinned source in their build directory. It starts the MAME OPL2 rhythm noise clock. Without it, the Windows 3.1 snare produces a strong 260 Hz tone that doubles in frequency when a closed hi-hat joins it. For bank 77, the patch also corrects 20 instrument pitch offsets, drum mappings, snare and cymbal operators, and the shared rhythm frequencies at startup and after tom hits. The patch hash is part of each library's build cache key.
@@ -48,7 +57,7 @@ The Mac smoke test checks both hits in `tests/fixtures/snare.mid` for the unwant
 ## Command line
 
 ```sh
-RetroMIDI --render 31|95|98|sc [--speakers] [--mapper auto|base|extended|all] [--sf2 gm.sf2] [--roms folder] in.mid out.wav
+RetroMIDI --render 31|95|98|sc|spk [--speakers] [--mapper auto|base|extended|all] [--sf2 gm.sf2] [--roms folder] in.mid out.wav
 RetroMIDI --test-sequencer
 RetroMIDI --test-sc tests/fixtures --roms folder
 RetroMIDI --measure-sc --roms folder in.mid
@@ -56,7 +65,7 @@ RetroMIDI --selftest tests/fixtures/scale.mid --sc --seconds 600 --roms folder
 RetroMIDI --info in.mid         # channel usage and what Auto would pick
 RetroMIDI --level in.mid        # the level measurement, sliced vs. one pass, with timings
 RetroMIDI --selftest in.mid     # drives live playback with the output muted
-RetroMIDI --snapshot out.png [--menu N[:item] | --about] [--scale N] [--profile 31|95|98|sc] [--mapper MODE] [--speakers] [in.mid]
+RetroMIDI --snapshot out.png [--menu N[:item] | --about] [--scale N] [--profile 31|95|98|sc|spk] [--mapper MODE] [--speakers] [in.mid]
 RetroMIDI --glyph-atlas out.txt # the bitmap font, drawn from Geneva (assets/glyphs.txt came from this)
 ```
 
@@ -180,7 +189,7 @@ entries already there). With `RETROMIDI_SF2=/path/to/gm.sf2` the
 tests also check Windows 98. To compare a real song with a Mac render, use
 `node engines/parity.mjs 31 in.mid mac.wav [gm.sf2]` with `RetroMIDI --render 31 --mapper all in.mid mac.wav`.
 
-The web pixel tests compare all four modes against the Mac captures in
+The web pixel tests compare all five modes against the Mac captures in
 `tests/fixtures/snapshots/`. After changing the window, run `tests/make-snapshots.sh` and commit
 the updated PNGs. The browser tests cover the extra web File menu items separately.
 Text is drawn from `assets/glyphs.txt` on both platforms; edit it (or regenerate it

@@ -16,12 +16,13 @@ const golden = JSON.parse(readFileSync(repo('tests/fixtures/golden.json'), 'utf8
 };
 const sf2 = process.env.RETROMIDI_SF2 ? readFileSync(process.env.RETROMIDI_SF2) : null;
 const sf2Matches = !!sf2 && createHash('sha256').update(sf2).digest('hex') === golden.sf2;
-const profiles: Record<string, Profile> = { 31: Profile.Win31, 95: Profile.Win95, 98: Profile.Win98 };
+const profiles: Record<string, Profile> = { 31: Profile.Win31, 95: Profile.Win95, 98: Profile.Win98, spk: Profile.PCSpeaker };
 
 describe('web export matches the Mac export', () => {
   test('every fixture has golden renders', () => {
     for (const f of readdirSync(repo('tests/fixtures')).filter(n => n.endsWith('.mid'))) {
       expect(golden.renders[`${f}|31|`], f).toBeDefined();
+      expect(golden.renders[`${f}|spk|`], f).toBeDefined();
     }
   });
 

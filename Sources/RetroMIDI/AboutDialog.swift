@@ -51,6 +51,7 @@ final class AboutView: NSView {
         ("Windows 95: Yamaha OPL3 FM with the Win9x FM driver patches.", false),
         ("Windows 98/XP: Microsoft GS Wavetable samples (GM.DLS).", false),
         ("Roland Sound Canvas: original SC-55 ROMs.", false),
+        ("IBM PC speaker: one timer square wave through a 2.25-inch cone.", false),
         ("-", false),
         ("FM synthesis: libADLMIDI by Wohlstand", false),
         ("Sample playback: FluidSynth", false),

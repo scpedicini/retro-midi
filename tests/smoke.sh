@@ -1,6 +1,6 @@
 #!/bin/zsh
 # Quick checks on a built RetroMIDI.app: it links only macOS's own libraries, it draws, and the
-# two FM engines make sound. Run after ./build.sh; CI runs it before publishing a release.
+# two FM engines and the PC speaker make sound. Run after ./build.sh; CI runs it before publishing a release.
 set -euo pipefail
 cd "${0:A:h}/.."
 APP=${1:-build/RetroMIDI.app}
@@ -22,7 +22,7 @@ print "ok   draws the window"
 cmp -s $APP/Contents/Resources/glyphs.txt assets/glyphs.txt || { print -u2 "glyphs.txt missing from the app"; exit 1; }
 print "ok   bundles the bitmap font"
 
-for p in 31 95; do
+for p in 31 95 spk; do
     $BIN --render $p tests/fixtures/scale.mid $OUT/scale_$p.wav >/dev/null
     python3 -I - $OUT/scale_$p.wav <<'PY'
 import struct, sys

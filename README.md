@@ -13,6 +13,7 @@ https://github.com/user-attachments/assets/7309c859-03c8-4f51-814b-b68b4e790441
 | Windows 95 (Sound Blaster 16) | Yamaha OPL3 FM emulation with the Win9x FM driver's patches and volume curve |
 | Windows 98/XP (GS Wavetable) | Microsoft's GS Wavetable samples (`gm.dls`, made by Roland in 1996), played by FluidSynth |
 | Roland Sound Canvas | SC-55 firmware 1.21 running on 88emu (gearmulator) by The Usual Suspects, with Nuked-SC55 by nukeykt |
+| IBM PC speaker | One square wave from an emulated 8253 timer, with the song arranged for a single voice and pitch-slide drums, through a model of the IBM 5150's drive circuit and 2.25-inch cone |
 
 The FM sound comes from [libADLMIDI](https://github.com/Wohlstand/libADLMIDI) and the samples from [FluidSynth](https://github.com/FluidSynth/fluidsynth).
 
@@ -25,6 +26,12 @@ select the five files together. The Mac app also accepts a folder.
 
 RetroMIDI verifies all five files and saves a local copy. The device boots in the background
 the first time you switch. Songs then start without a volume scan.
+
+Press **5** or choose **IBM PC Speaker** to hear a song the way a PC with no sound card
+would have played it. The speaker can only sound one note at a time, so the tune holds it, and bass
+and accompaniment notes cut in for a moment where they start. A chord is a quick roll up to its top
+note. Kick, snare and toms are short pitch slides. Hi-hats and cymbals are left out. It needs no extra files. [The plan](docs/PLAN-pc-speaker.md) has the
+research behind it.
 
 ## Install
 
@@ -50,13 +57,13 @@ Windows 3.1 and 95 work straight away. Windows 98 needs Microsoft's sound bank, 
 
 Drag a `.mid`, `.midi`, `.rmi` or `.kar` file onto the window. You can switch hardware at any time, even mid-song.
 
-- Space plays and pauses, 1–4 pick the hardware, S toggles the speakers, and the left and right arrows skip 5 seconds.
+- Space plays and pauses, 1–5 pick the hardware, S toggles the speakers, and the left and right arrows skip 5 seconds.
 - Cheap speakers imitates mid-90s plastic desktop speakers: no bass below about 170 Hz, dull highs, a honky midrange and a little distortion.
 - The Mapper menu picks which channels play, like Windows' MIDI Mapper did. Old Microsoft-style files hold the song twice, a full arrangement on channels 1-10 and a cut-down one on 13-16. Auto plays the cut-down one on Windows 3.1 and the full one otherwise. Ordinary files always play all 16 channels.
 - File > Export WAV renders the song with the selected hardware, mapper and speaker settings.
 - The ▲ button in the title bar switches between 2x and 3x pixels.
 
-The Sound Canvas plays at a fixed gain. In the Windows modes, the Mac app measures the loudest moment before playback and remembers the result. WAV export also uses a single volume setting for the whole song.
+The Sound Canvas and the PC speaker play at a fixed gain. In the Windows modes, the Mac app measures the loudest moment before playback and remembers the result. WAV export also uses a single volume setting for the whole song.
 
 The web player starts without scanning the song. Bundled tracks come with levels measured for their presets. For other files or settings, the player looks about 46 ms ahead and lowers the volume when a louder passage would exceed the peak target. Earlier passages can sound louder than in the WAV export.
 

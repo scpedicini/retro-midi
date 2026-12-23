@@ -6,7 +6,7 @@ import type { AudioOut } from './audio/out';
 import { WorkerPool } from './audio/pool';
 import { songGain } from './core/level';
 import { MapperMode, MIDIFile } from './core/midi';
-import { maxGain, Profile, shortName } from './core/profile';
+import { hasFixedLevel, maxGain, Profile, shortName } from './core/profile';
 import { settings } from './store/settings';
 import { FontDownload, saveSoundFont, SOUND_FONT_SOURCES, type SoundFont, sha256Hex } from './store/soundfont';
 import type { Preset } from './samples';
@@ -39,7 +39,7 @@ export class PlayerModel {
   private announced: string | null = null;
 
   constructor(readonly out: AudioOut | MediaOut, readonly pool: WorkerPool) {
-    this.profile = clampEnum(settings.int('profile', Profile.Win31), 3) as Profile;
+    this.profile = clampEnum(settings.int('profile', Profile.Win31), 4) as Profile;
     this.mapper = clampEnum(settings.int('mapper', MapperMode.Auto), 3) as MapperMode;
     this.cheapSpeakers = settings.bool('cheapSpeakers');
     out.setCheapSpeakers(this.cheapSpeakers);
@@ -210,7 +210,7 @@ export class PlayerModel {
     }
     const key = this.levelKey(m);
     const peak = (levels as Record<string, number>)[key];
-    const gain = this.profile === Profile.SoundCanvas ? maxGain(this.profile)
+    const gain = hasFixedLevel(this.profile) ? maxGain(this.profile)
       : peak === undefined ? null : songGain(this.profile, peak);
     const mapper = m.resolve(this.mapper, this.profile);
     this.out.start();

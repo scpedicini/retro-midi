@@ -88,7 +88,44 @@ export function makeEngine(E: Engines, profile: Profile, midi: MIDIFile, smf: Ui
     if (!hasSoundFont) throw new EngineError('Windows 98 mode needs GM.SF2: use File > Locate GM.SF2...');
     return new FluidEngine(E, midi, smf, sampleRate);
   }
+  if (profile === Profile.PCSpeaker) return new PCSpeakerEngine(E, smf);
   return new ADLEngine(E, smf, profile, sampleRate);
+}
+
+// The PC speaker (Sources/CSpeakers/pcspeaker.c, shared with the Mac app). Always 44.1 kHz.
+
+export class PCSpeakerEngine implements SynthEngine {
+  private dev: number;
+  private buf: Buffers;
+
+  constructor(private E: Engines, smf: Uint8Array) {
+    const data = copyIn(E, smf);
+    const dev = E._rm_pcspk_new(data, smf.length);
+    E._free(data);
+    if (!dev) throw new EngineError("The PC speaker can't play this file");
+    try {
+      this.buf = new Buffers(E);
+    } catch (e) {
+      E._rm_pcspk_free(dev);
+      throw e;
+    }
+    this.dev = dev;
+  }
+
+  get position() { return this.E._rm_pcspk_position(this.dev); }
+  get duration() { return this.E._rm_pcspk_duration(this.dev); }
+  /** The divisor the 8253 holds on the current 120 Hz tick (0: speaker off). */
+  get divisor() { return this.E._rm_pcspk_divisor(this.dev); }
+  left() { return this.buf.left(); }
+  right() { return this.buf.right(); }
+  render(frames: number): number {
+    return this.E._rm_pcspk_render(this.dev, this.buf.l, this.buf.r, Math.min(frames, MAX_FRAMES));
+  }
+  seek(seconds: number) { this.E._rm_pcspk_seek(this.dev, seconds); }
+  free() {
+    this.E._rm_pcspk_free(this.dev);
+    this.buf.free();
+  }
 }
 
 // OPL FM through libADLMIDI

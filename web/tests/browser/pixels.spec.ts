@@ -19,7 +19,7 @@ test('the window, its menus and About match the Mac app', async ({ page }, info)
     const { PixelView } = await import('/src/ui/view.ts' as string);
     const { AboutDialog } = await import('/src/ui/dialogs.ts' as string);
     const toB64 = (a: Uint8ClampedArray) => { let s = ''; for (let i = 0; i < a.length; i += 0x8000) s += String.fromCharCode(...a.subarray(i, i + 0x8000)); return btoa(s); };
-    const profiles: Record<string, number> = { 31: 0, 95: 1, 98: 2, sc: 3 };
+    const profiles: Record<string, number> = { 31: 0, 95: 1, 98: 2, sc: 3, spk: 4 };
     const mappers: Record<string, number> = { auto: 0, base: 1, extended: 2, all: 3 };
     const out: Record<string, { w: number; h: number; rgba: string }> = {};
     for (const c of cases) {

@@ -4,7 +4,7 @@ import { makeEngine } from './engines';
 import { measureSlicePeak, slices, songGain } from './level';
 import type { MapperMode, MIDIFile } from './midi';
 import type { SynthEngine } from './engines';
-import { maxGain, Profile } from './profile';
+import { hasFixedLevel, maxGain, Profile } from './profile';
 import { Renderer } from './renderer';
 import { WavWriter } from './wav';
 
@@ -23,7 +23,7 @@ export function measurePeak(E: Engines, midi: MIDIFile, profile: Profile, mapper
 export function renderWav(E: Engines, midi: MIDIFile, profile: Profile, mapper: MapperMode, cheapSpeakers: boolean,
   hasSoundFont: boolean, peak?: number, progress?: (done: number) => void, canvas?: SynthEngine): { wav: Uint8Array; gain: number } {
   if (profile === Profile.SoundCanvas && !canvas) throw Error('Sound Canvas ROMs required');
-  const gain = canvas ? maxGain(profile) : songGain(profile, peak ?? measurePeak(E, midi, profile, mapper, hasSoundFont));
+  const gain = hasFixedLevel(profile) ? maxGain(profile) : songGain(profile, peak ?? measurePeak(E, midi, profile, mapper, hasSoundFont));
   const engine = canvas ?? makeEngine(E, profile, midi, midi.smfData(mapper), SAMPLE_RATE, hasSoundFont);
   const renderer = new Renderer(E, engine, profile, gain);
   try {

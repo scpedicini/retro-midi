@@ -23,7 +23,7 @@ while p + 8 <= len(d):
     if d[p:p+4] == b"data": print(hashlib.sha256(d[p+8:p+8+n]).hexdigest()); break
     p += 8 + n + (n & 1)' $1; }
 
-profiles=(31 95)
+profiles=(31 95 spk)
 sf2_sha=""
 if [[ -n $SF2 ]]; then
     sf2_sha=$(shasum -a 256 $SF2 | cut -d' ' -f1)

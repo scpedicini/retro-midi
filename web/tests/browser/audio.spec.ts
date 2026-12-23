@@ -27,6 +27,8 @@ test('plays, switches hardware, seeks, pauses and finishes', async ({ page }) =>
     log.playing = { state: model.state, position: model.position, flash: model.statusText };
     model.setProfile(1); await wait(0.5);
     log.afterSwitch = { state: model.state, position: model.position };
+    model.setProfile(4); await wait(0.5);
+    log.onSpeaker = { state: model.state, position: model.position, flash: model.statusText };
     // The worklet confirms the pause within a few blocks; from then on the position must not move.
     model.pause(); await wait(0.2); const p0 = model.position; await wait(0.5);
     log.pauseHolds = model.position === p0 && model.state === 'paused';
@@ -40,6 +42,8 @@ test('plays, switches hardware, seeks, pauses and finishes', async ({ page }) =>
   expect((steps.playing as any).position).toBeGreaterThan(0.3);
   expect(steps.afterSwitch).toMatchObject({ state: 'playing' });
   expect((steps.afterSwitch as any).position).toBeGreaterThan(0.3);
+  expect(steps.onSpeaker).toMatchObject({ state: 'playing', flash: null });
+  expect((steps.onSpeaker as any).position).toBeGreaterThan((steps.afterSwitch as any).position);
   expect(steps.pauseHolds).toBe(true);
   expect(steps.afterEnd).toMatchObject({ state: 'stopped', position: 0 });
 });
@@ -58,7 +62,7 @@ test('exports are byte-identical to the Mac app', async ({ page }) => {
       const bytes = new Uint8Array(await (await fetch('/fixtures/' + file)).arrayBuffer());
       await model.open(file, bytes);
       model.pause();
-      model.setProfile(({ 31: 0, 95: 1, 98: 2 } as Record<string, number>)[p]);
+      model.setProfile(({ 31: 0, 95: 1, 98: 2, spk: 4 } as Record<string, number>)[p]);
       model.setCheapSpeakers(speakers === 'speakers');
       const wav: Uint8Array = await model.export(() => {});
       const d = new Uint8Array(await crypto.subtle.digest('SHA-256', wav.slice(44)));

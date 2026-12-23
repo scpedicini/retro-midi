@@ -264,7 +264,7 @@ export class MIDIFile {
   resolve(mode: MapperMode, profile: Profile): MapperMode {
     if (mode !== MapperMode.Auto) return mode;
     if (!this.isDualAuthored) return MapperMode.All;
-    return profile === Profile.Win31 ? MapperMode.Base : MapperMode.Extended;
+    return profile === Profile.Win31 || profile === Profile.PCSpeaker ? MapperMode.Base : MapperMode.Extended;
   }
 
   /** The SMF bytes with channels dropped or moved for the given mapper mode. */

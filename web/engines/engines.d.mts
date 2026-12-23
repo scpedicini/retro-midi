@@ -32,6 +32,14 @@ export interface Engines {
   // Cheap speakers (Sources/CSpeakers)
   _rm_speakers_new(): number;
   _rm_speakers_run(state: number, left: number, right: number, frames: number): void;
+  // The PC speaker (Sources/CSpeakers/pcspeaker.c)
+  _rm_pcspk_new(smf: number, size: number): number;
+  _rm_pcspk_free(dev: number): void;
+  _rm_pcspk_duration(dev: number): number;
+  _rm_pcspk_position(dev: number): number;
+  _rm_pcspk_seek(dev: number, seconds: number): void;
+  _rm_pcspk_render(dev: number, left: number, right: number, frames: number): number;
+  _rm_pcspk_divisor(dev: number): number;
   // FluidSynth
   _rm_fluid_settings(sampleRate: number): number;
   _rm_fluid_synth(settings: number, path: number): number;
