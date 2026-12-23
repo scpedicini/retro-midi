@@ -1,5 +1,5 @@
 {
-  "note": "Four-mode Mac UI states for tests/make-snapshots.sh",
+  "note": "Mac UI states for tests/make-snapshots.sh",
   "version": "Version 1.0.1 (build 7)",
   "cases": [
     {
@@ -46,7 +46,7 @@
       "file": "dual.mid",
       "profile": "95",
       "speakers": true,
-      "menu": "1:5"
+      "menu": "1:6"
     },
     {
       "name": "menu-mapper",
@@ -66,6 +66,11 @@
       "name": "sound-canvas",
       "file": "scale.mid",
       "profile": "sc"
+    },
+    {
+      "name": "pc-speaker",
+      "file": "dual.mid",
+      "profile": "spk"
     }
   ]
 }

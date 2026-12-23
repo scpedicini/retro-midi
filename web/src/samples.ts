@@ -10,7 +10,7 @@
 //     }
 //   }
 //
-// "hardware" is "3.1", "95" or "98"; "speakers" is Cheap speakers on or off; "mapper" is "auto",
+// "hardware" is "3.1", "95", "98" or "speaker" (the PC speaker); "speakers" is Cheap speakers on or off; "mapper" is "auto",
 // "base", "extended" or "all". Whatever a song leaves out stays as the visitor had it. Songs listed
 // come first, in that order. Other files follow in natural order (2 before 10).
 //
@@ -51,7 +51,9 @@ export interface Manifest {
   songs?: Record<string, { hardware?: string; speakers?: boolean; mapper?: string }>;
 }
 
-const HARDWARE: Record<string, Profile> = { '3.1': Profile.Win31, '95': Profile.Win95, '98': Profile.Win98 };
+const HARDWARE: Record<string, Profile> = {
+  '3.1': Profile.Win31, '95': Profile.Win95, '98': Profile.Win98, speaker: Profile.PCSpeaker,
+};
 const MAPPERS: Record<string, MapperMode> = {
   auto: MapperMode.Auto, base: MapperMode.Base, extended: MapperMode.Extended, all: MapperMode.All,
 };
@@ -68,7 +70,7 @@ export function sampleFolder(files: Record<string, string>, manifest: Manifest =
     if (!url) throw new Error(`samples.json lists ${name}, which isn't in the folder`);
     const preset: Preset = {};
     if (s.hardware !== undefined) {
-      if (!(s.hardware in HARDWARE)) throw new Error(`${name}: hardware must be "3.1", "95" or "98", not ${JSON.stringify(s.hardware)}`);
+      if (!(s.hardware in HARDWARE)) throw new Error(`${name}: hardware must be "3.1", "95", "98" or "speaker", not ${JSON.stringify(s.hardware)}`);
       preset.profile = HARDWARE[s.hardware];
     }
     if (s.mapper !== undefined) {

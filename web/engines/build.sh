@@ -53,12 +53,13 @@ EXPORTS=(malloc free
     adl_openData adl_errorInfo adl_totalTimeLength adl_positionSeek adl_positionTell adl_positionRewind
     adl_reset adl_close adl_panic adl_atEnd adl_setLoopEnabled adl_init
     fluid_player_get_current_tick fluid_player_seek fluid_synth_all_sounds_off
-    fluid_synth_get_active_voice_count delete_fluid_synth delete_fluid_settings)
+    fluid_synth_get_active_voice_count delete_fluid_synth delete_fluid_settings
+    rm_pcspk_new rm_pcspk_free rm_pcspk_duration rm_pcspk_position rm_pcspk_seek rm_pcspk_render rm_pcspk_divisor)
 mkdir -p $OUT
 rm -f $OUT/engines.js
 # One module for browsers (audio worklet, workers) and Node (tests). The caller always passes the
 # .wasm bytes, so the glue never fetches or reads files itself.
-emrun emcc -O3 $CFLAGS -ffp-contract=off web/engines/shim.c Sources/CSpeakers/speakers.c \
+emrun emcc -O3 $CFLAGS -ffp-contract=off web/engines/shim.c Sources/CSpeakers/speakers.c Sources/CSpeakers/pcspeaker.c \
     -I$ADL/include -I$FS/build-wasm/include -ISources/CSpeakers/include \
     $ADL/build-wasm/libADLMIDI.a $FS/build-wasm/src/libfluidsynth.a \
     -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createEngines -sENVIRONMENT=shell \

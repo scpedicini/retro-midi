@@ -223,10 +223,11 @@ struct MIDIFile {
 
     /// Auto picks what the Windows MIDI Mapper would have played: the base-level arrangement on a
     /// Windows 3.1 FM card, the extended one on General MIDI setups. Ordinary files play untouched.
+    /// The PC speaker gets the base-level one too: four parts suit one square wave better than ten.
     func resolve(_ mode: MapperMode, for profile: Profile) -> MapperMode {
         guard mode == .auto else { return mode }
         guard isDualAuthored else { return .all }
-        return profile == .win31 ? .base : .extended
+        return profile == .win31 || profile == .pcSpeaker ? .base : .extended
     }
 
     /// The SMF bytes with channels dropped or moved for the given mapper mode.

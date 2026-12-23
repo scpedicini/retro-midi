@@ -1,5 +1,6 @@
 import Foundation
 import CEngines
+import CSpeakers
 
 enum EngineError: Error, CustomStringConvertible {
     case failed(String)
@@ -8,12 +9,13 @@ enum EngineError: Error, CustomStringConvertible {
     }
 }
 
-/// The three sound setups. Each one names the real hardware and driver data it reproduces.
+/// The sound setups. Each one names the real hardware and driver data it reproduces.
 enum Profile: Int, CaseIterable {
-    case win31 = 0, win95, win98, soundCanvas
+    case win31 = 0, win95, win98, soundCanvas, pcSpeaker
 
     enum Level: Equatable { case measured, fixed(Float) }
-    var level: Level { self == .soundCanvas ? .fixed(maxGain) : .measured }
+    /// A speaker driven by one bit has a single loudness, so it needs no measuring either.
+    var level: Level { self == .soundCanvas || self == .pcSpeaker ? .fixed(maxGain) : .measured }
 
     var radioLabel: String {
         switch self {
@@ -21,6 +23,7 @@ enum Profile: Int, CaseIterable {
         case .win95: return "Windows 95 - Sound Blaster 16 (OPL3 FM)"
         case .win98: return "Windows 98/XP - GS Wavetable SW Synth"
         case .soundCanvas: return "Roland Sound Canvas"
+        case .pcSpeaker: return "IBM PC Speaker"
         }
     }
 
@@ -30,6 +33,7 @@ enum Profile: Int, CaseIterable {
         case .win95: return "Win95 OPL3"
         case .win98: return "Win98 GS"
         case .soundCanvas: return "Roland Sound Canvas"
+        case .pcSpeaker: return "PC Speaker"
         }
     }
 
@@ -39,6 +43,7 @@ enum Profile: Int, CaseIterable {
         case .win95: return "Sound Blaster 16 / Yamaha YMF262 (OPL3)"
         case .win98: return "Microsoft GS Wavetable SW Synth"
         case .soundCanvas: return "Roland Sound Canvas"
+        case .pcSpeaker: return "IBM PC speaker / Intel 8253 timer"
         }
     }
 
@@ -48,6 +53,7 @@ enum Profile: Int, CaseIterable {
         case .win95: return "Win9x FM driver patches (Fat Man)"
         case .win98: return "Roland GS samples (GM.DLS)"
         case .soundCanvas: return "Original Roland ROMs (emulated)"
+        case .pcSpeaker: return "Single-voice square wave, mono"
         }
     }
 
@@ -59,10 +65,11 @@ enum Profile: Int, CaseIterable {
         case .win95: return 2.2
         case .win98: return 1.1
         case .soundCanvas: return 1.8
+        case .pcSpeaker: return 1.0
         }
     }
 
-    var mono: Bool { self == .win31 }
+    var mono: Bool { self == .win31 || self == .pcSpeaker }
 
     /// Engines are also built off the main thread (level scan, export), several at a time. The
     /// emulators set up shared tables the first time one is created, so each profile's first
@@ -78,6 +85,7 @@ enum Profile: Int, CaseIterable {
             return try CanvasRenderer(score: score, device: CanvasDevice())
         }
         let smf = smf()
+        if self == .pcSpeaker { return try PCSpeakerEngine(smf: smf) }
         Self.setupLock.lock()
         if Self.warmedUp.contains(self) {
             Self.setupLock.unlock()
@@ -91,7 +99,7 @@ enum Profile: Int, CaseIterable {
 
     private func buildEngine(midi: MIDIFile, smf: Data, sampleRate: Double) throws -> SynthEngine {
         switch self {
-        case .soundCanvas: preconditionFailure("Uses its own device")
+        case .soundCanvas, .pcSpeaker: preconditionFailure("Uses its own device")
         case .win31, .win95:
             return try ADLEngine(smf: smf, win31: self == .win31, sampleRate: sampleRate)
         case .win98:
@@ -246,6 +254,34 @@ final class ADLEngine: SynthEngine {
         pendingSeek = min(max(0, seconds), lastSeekable)
         ended = false
     }
+}
+
+// MARK: - The PC speaker (Sources/CSpeakers/pcspeaker.c, shared with the web version)
+
+final class PCSpeakerEngine: SynthEngine {
+    private let device: OpaquePointer
+    private var pendingSeek: Double?   // applied on the audio thread at the start of the next block
+
+    init(smf: Data) throws {
+        let made = smf.withUnsafeBytes { rm_pcspk_new($0.bindMemory(to: UInt8.self).baseAddress, Int32($0.count)) }
+        guard let made else { throw EngineError.failed("The PC speaker can't play this file") }
+        device = made
+    }
+
+    deinit { rm_pcspk_free(device) }
+
+    var position: Double { pendingSeek ?? rm_pcspk_position(device) }
+    var duration: Double { rm_pcspk_duration(device) }
+
+    func render(_ left: UnsafeMutablePointer<Float>, _ right: UnsafeMutablePointer<Float>, frames: Int) -> Int {
+        if let target = pendingSeek {
+            rm_pcspk_seek(device, target)
+            pendingSeek = nil
+        }
+        return Int(rm_pcspk_render(device, left, right, Int32(frames)))
+    }
+
+    func seek(to seconds: Double) { pendingSeek = seconds }
 }
 
 // MARK: - Sample playback through FluidSynth

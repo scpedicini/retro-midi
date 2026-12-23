@@ -1,0 +1,84 @@
+// Made by scripts/pcspeaker-model.py. Change the parameters there, not here.
+//
+// Drive: 118 mA pulses (5 V through 33 + 7.2 ohms).
+// Cone: resonance 400 Hz; Q 3.23 while the driver conducts, 4.00 while it doesn't.
+#ifndef RETROMIDI_PCSPEAKER_MODEL_H
+#define RETROMIDI_PCSPEAKER_MODEL_H
+
+#define RM_PCSPK_TAPS 72
+#define RM_PCSPK_STAGES 7
+#define RM_PCSPK_TAIL_FRAMES 4410
+
+// The 4:1 low-pass from the oversampled rate.
+static const double rm_pcspk_fir[RM_PCSPK_TAPS] = {
+    9.170569194158075e-06, 4.691807852180784e-05, 8.33684403890268e-05,
+    5.5763990856731206e-05, -8.462341053266634e-05, -0.0002964917641575463,
+    -0.0004158299637740348, -0.00023505881332749288, 0.0003136357346124512,
+    0.0009912629676905827, 0.0012766752074979573, 0.0006714591824080505,
+    -0.0008419850575914259, -0.002520906879558997, -0.0030956845833184517,
+    -0.0015608771771541206, 0.001885214390542652, 0.005459033348577778,
+    0.006507950468117194, 0.0031966728575129446, -0.0037738275985362444,
+    -0.010716716294127985, -0.01257124075857761, -0.00609771007674142,
+    0.007136411215030501, 0.020179696506824978, 0.023695094505777753,
+    0.011578732965078154, -0.013764060809425945, -0.03996712191907367,
+    -0.04893662303383456, -0.02551364920671396, 0.03358103361741491,
+    0.1155076456695335, 0.19477150270808924, 0.2434451649227758,
+    0.2434451649227758, 0.19477150270808924, 0.1155076456695335,
+    0.03358103361741491, -0.02551364920671396, -0.04893662303383456,
+    -0.03996712191907367, -0.013764060809425945, 0.011578732965078154,
+    0.023695094505777753, 0.020179696506824978, 0.007136411215030501,
+    -0.00609771007674142, -0.01257124075857761, -0.010716716294127985,
+    -0.0037738275985362444, 0.0031966728575129446, 0.006507950468117194,
+    0.005459033348577778, 0.001885214390542652, -0.0015608771771541206,
+    -0.0030956845833184517, -0.002520906879558997, -0.0008419850575914259,
+    0.0006714591824080505, 0.0012766752074979573, 0.0009912629676905827,
+    0.0003136357346124512, -0.00023505881332749288, -0.0004158299637740348,
+    -0.0002964917641575463, -8.462341053266634e-05, 5.5763990856731206e-05,
+    8.33684403890268e-05, 4.691807852180784e-05, 9.170569194158075e-06,
+};
+
+// Coil inductance, the open back, then the cone's break-up: {b0, b1, b2, a1, a2}.
+static const double rm_pcspk_stage[RM_PCSPK_STAGES][5] = {
+    {0.3904612239825228, 0.3904612239825228, 0.0, -0.21907755203495427, 0.0},
+    {0.9960971855159406, -0.9960971855159406, 0.0, -0.9921943710318812, 0.0},
+    {0.9948650128971327, -1.9752805914518914, 0.9816692710166929, -1.9752805914518914, 0.9765342839138256},
+    {0.9939083664066766, -1.9557675966962216, 0.9730784655911406, -1.9557675966962216, 0.966986831997817},
+    {1.004870533505208, -1.956361641700722, 0.9715169077413262, -1.956361641700722, 0.9763874412465339},
+    {0.006807403151865547, 0.013614806303731094, 0.006807403151865547, -1.840373438872532, 0.8676030514799942},
+    {0.0894742929688184, 0.0894742929688184, 0.0, -0.8210514140623633, 0.0},
+};
+
+typedef struct {
+    double x, v;                        // cone position and velocity, per subsample
+    double z[RM_PCSPK_STAGES][2];
+} rm_pcspk_cone;
+
+// The cone at rest with the given steady current (0...1) in the coil.
+static inline void rm_pcspk_cone_reset(rm_pcspk_cone *c, double current) {
+    rm_pcspk_cone rest = {current, 0, {{0}}};
+    *c = rest;
+}
+
+// One subsample. `current` is the fraction of it the driver conducted, 0...1. Returns sound
+// pressure. The cone is a mass on a spring, pushed by the coil current; the motor only
+// brakes it while the driver conducts. Pressure follows the cone's acceleration.
+static inline double rm_pcspk_cone_step(rm_pcspk_cone *c, double current) {
+    const double spring = 0.00020299369914982663;     // (2 pi f0 / rate)^2
+    const double loss = 0.0035618964326414888;       // 2 pi f0 / rate / Qms
+    const double brake = 0.0008506021331681167;     // the same for the motor, as driven
+    const double level = 591.1513534783647;
+    double a = spring * (current - c->x) - (loss + current * brake) * c->v;
+    c->v += a;
+    c->x += c->v;
+    double y = a * level;
+    for (int i = 0; i < RM_PCSPK_STAGES; i++) {
+        const double *k = rm_pcspk_stage[i];
+        double out = k[0] * y + c->z[i][0];
+        c->z[i][0] = k[1] * y - k[3] * out + c->z[i][1];
+        c->z[i][1] = k[2] * y - k[4] * out;
+        y = out;
+    }
+    return y;
+}
+
+#endif

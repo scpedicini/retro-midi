@@ -50,6 +50,8 @@ test('dropping a file plays it; buttons, track and radios work', async ({ page }
 test('keyboard: shortcuts, Alt menus with arrows and mnemonics', async ({ page }) => {
   await dropFixture(page, 'dual.mid');
   await expect.poll(async () => (await state(page)).state).toBe('playing');
+  await page.keyboard.press('5');
+  expect((await state(page)).profile).toBe(4); // the PC speaker
   await page.keyboard.press('2');
   await page.keyboard.press('s');
   expect(await state(page)).toMatchObject({ profile: 1, speakers: true });

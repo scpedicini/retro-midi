@@ -25,8 +25,8 @@ struct MenuEntry {
 /// The whole window, drawn as a Windows 3.1-style pixel bitmap and scaled up without smoothing.
 /// Menus are drawn into the same bitmap, so they look and behave like Windows 3.1 menus.
 final class PixelView: NSView, NSMenuItemValidation {
-    /// Layout coordinates are 320x273; the bitmap drops the outer 4px, leaving a 1px black edge.
-    static let layoutW = 320, layoutH = 273, inset = 4
+    /// Layout coordinates are 320x289; the bitmap drops the outer 4px, leaving a 1px black edge.
+    static let layoutW = 320, layoutH = 289, inset = 4
     static let W = layoutW - 2 * inset, H = layoutH - 2 * inset
     static let midiExtensions: Set<String> = ["mid", "midi", "rmi", "kar", "smf"]
 
@@ -265,7 +265,7 @@ final class PixelView: NSView, NSMenuItemValidation {
 
     private func drawHardwareGroup() {
         let c = canvas, W = Self.layoutW
-        let top = 171, bottom = 245
+        let top = 171, bottom = 261
         let gx0 = 13, gx1 = W - 14
         c.hline(gx0, gx1, top, Pal.black)
         c.hline(gx0, gx1, bottom, Pal.black)
@@ -284,7 +284,7 @@ final class PixelView: NSView, NSMenuItemValidation {
 
     private func drawStatusBar() {
         let c = canvas, W = Self.layoutW
-        let y = 252
+        let y = 268
         c.hline(5, W - 6, y, Pal.black)
         c.text(fit(model.statusText ?? hint, maxWidth: W - 20), 10, y + 3, Pal.black)
     }
@@ -292,7 +292,7 @@ final class PixelView: NSView, NSMenuItemValidation {
     private var hint: String {
         switch model.state {
         case .empty: return "Drag a MIDI file onto this window, or File > Open."
-        case .playing: return "Playing.  Space = pause, 1/2/3/4 = hardware, S = speakers"
+        case .playing: return "Playing.  Space = pause, 1-5 = hardware, S = speakers"
         case .paused: return "Paused.  Space = play"
         case .stopped: return "Stopped.  Space = play"
         }
@@ -368,7 +368,8 @@ final class PixelView: NSView, NSMenuItemValidation {
         case .bar(1):
             let mn: [Profile: String] = [.win31: "Windows &3.1 - Sound Blaster (OPL2 FM)",
                                          .win95: "Windows &95 - Sound Blaster 16 (OPL3 FM)",
-                                         .win98: "Windows 98/&XP - GS Wavetable SW Synth"]
+                                         .win98: "Windows 98/&XP - GS Wavetable SW Synth",
+                                         .pcSpeaker: "IBM &PC Speaker"]
             return Profile.allCases.map { p in
                 MenuEntry(title: mn[p] ?? p.radioLabel, checked: m.profile == p, action: { [weak self] in self?.chooseProfile(p) })
             } + [
@@ -653,6 +654,7 @@ final class PixelView: NSView, NSMenuItemValidation {
         case "2": chooseProfile(.win95)
         case "3": chooseProfile(.win98)
         case "4": chooseProfile(.soundCanvas)
+        case "5": chooseProfile(.pcSpeaker)
         case "s": model.setCheapSpeakers(!model.cheapSpeakers)
         default:
             switch e.keyCode {

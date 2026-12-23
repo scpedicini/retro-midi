@@ -49,6 +49,7 @@ describe('MIDIFile', () => {
     expect(dual.isDualAuthored).toBe(true);
     expect(dual.resolve(MapperMode.Auto, Profile.Win31)).toBe(MapperMode.Base);
     expect(dual.resolve(MapperMode.Auto, Profile.Win95)).toBe(MapperMode.Extended);
+    expect(dual.resolve(MapperMode.Auto, Profile.PCSpeaker)).toBe(MapperMode.Base);
     expect(fixture('scale.mid').resolve(MapperMode.Auto, Profile.Win31)).toBe(MapperMode.All);
   });
 

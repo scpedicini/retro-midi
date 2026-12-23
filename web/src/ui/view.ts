@@ -49,8 +49,8 @@ export interface Key {
 
 const MENU_TITLES = ['&File', '&Synth', '&Mapper', '&Help'];
 
-/** Layout coordinates are 320x273; the bitmap drops the outer 4px, leaving a 1px black edge. */
-export const LAYOUT_W = 320, LAYOUT_H = 273, INSET = 4;
+/** Layout coordinates are 320x289; the bitmap drops the outer 4px, leaving a 1px black edge. */
+export const LAYOUT_W = 320, LAYOUT_H = 289, INSET = 4;
 export const W = LAYOUT_W - 2 * INSET, H = LAYOUT_H - 2 * INSET;
 export const MIDI_EXTENSIONS = ['mid', 'midi', 'rmi', 'kar', 'smf'];
 
@@ -225,7 +225,7 @@ export class PixelView {
   }
 
   private drawHardwareGroup() {
-    const c = this.canvas, top = 171, bottom = 245, gx0 = 13, gx1 = LAYOUT_W - 14;
+    const c = this.canvas, top = 171, bottom = 261, gx0 = 13, gx1 = LAYOUT_W - 14;
     c.hline(gx0, gx1, top, Pal.black);
     c.hline(gx0, gx1, bottom, Pal.black);
     c.vline(gx0, top, bottom, Pal.black);
@@ -242,7 +242,7 @@ export class PixelView {
   }
 
   private drawStatusBar() {
-    const c = this.canvas, y = 252;
+    const c = this.canvas, y = 268;
     c.hline(5, LAYOUT_W - 6, y, Pal.black);
     c.text(fit(c, this.host.notice ?? this.statusLine, LAYOUT_W - 20), 10, y + 3, Pal.black);
   }
@@ -253,7 +253,7 @@ export class PixelView {
   private get hint(): string {
     switch (this.model.state) {
       case 'empty': return 'Drag a MIDI file onto this window, or File > Open.';
-      case 'playing': return 'Playing.  Space = pause, 1/2/3/4 = hardware, S = speakers';
+      case 'playing': return 'Playing.  Space = pause, 1-5 = hardware, S = speakers';
       case 'paused': return 'Paused.  Space = play';
       case 'stopped': return 'Stopped.  Space = play';
     }
@@ -304,7 +304,7 @@ export class PixelView {
         ];
       case 1: {
         const titles = ['Windows &3.1 - Sound Blaster (OPL2 FM)', 'Windows &95 - Sound Blaster 16 (OPL3 FM)',
-          'Windows 98/&XP - GS Wavetable SW Synth', 'Roland Sound Canvas'];
+          'Windows 98/&XP - GS Wavetable SW Synth', 'Roland Sound Canvas', 'IBM &PC Speaker'];
         return [
           ...PROFILES.map(p => ({ title: titles[p], checked: m.profile === p, action: () => host.chooseProfile(p) })),
           SEPARATOR,
@@ -540,6 +540,7 @@ export class PixelView {
       case '2': this.host.chooseProfile(Profile.Win95); return true;
       case '3': this.host.chooseProfile(Profile.Win98); return true;
       case '4': this.host.chooseProfile(Profile.SoundCanvas); return true;
+      case '5': this.host.chooseProfile(Profile.PCSpeaker); return true;
       case 's': m.setCheapSpeakers(!m.cheapSpeakers); return true;
       case 'left': m.seek(m.position - 5); return true;
       case 'right': m.seek(m.position + 5); return true;
