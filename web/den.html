@@ -4,11 +4,12 @@
 <title>RetroMIDI</title>
 <style>
 * { box-sizing:border-box }
-body { margin:0; height:100vh; display:grid; gap:3vh; padding:5vh 5vw; background:#070b0b; color:#c9eaff; font:bold 5vw monospace; text-shadow:0 0 6px currentColor }
+body { margin:0; height:100vh; display:grid; gap:1vh; padding:3vh 4vw; background:#070b0b; color:#c9eaff; font:bold 5vw monospace; text-shadow:0 0 6px currentColor }
 body[data-machine=apple2] { color:#73ff95 }
 body[data-machine^=pcjr] { color:#fcf6df }
+select { min-width:0; max-width:92vw }
 header,section { display:flex; gap:3vw; align-items:center; justify-content:space-between }
-button,select { font:inherit; color:inherit; background:#091010; border:3px solid; padding:2vw; flex:1 }
+button,select { font:inherit; color:inherit; background:#091010; border:3px solid; padding:1.5vw; flex:1 }
 button:hover,button:focus-visible { background:#354544 }
 button:disabled { opacity:.5 }
 input { width:100%; accent-color:currentColor }
@@ -16,7 +17,8 @@ output { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:
 small { font-size:4vw }
 </style>
 <body>
-<header>♫ RetroMIDI <select aria-label="Synthesizer"><option value="0">Win 3.1</option><option value="1">Win 95</option><option value="4">Speaker</option></select></header>
+<header>♫ RetroMIDI <select aria-label="Synthesizer"><option value="2" hidden disabled>Win 98</option><option value="0" selected>Win 3.1</option><option value="1">Win 95</option><option value="4">Speaker</option></select></header>
+<select id="album" aria-label="Album tracks" disabled><option value="">Choose a track…</option></select>
 <output>Loading player…</output>
 <input type="range" aria-label="Position" min="0" max="1" value="0" step="0.1" disabled>
 <small>00:00 / 00:00</small>

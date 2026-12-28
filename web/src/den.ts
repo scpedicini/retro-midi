@@ -1,3 +1,4 @@
+import { SAMPLES } from "./samples";
 import { boot } from './boot';
 import { Profile } from './core/profile';
 import { MapperMode } from './core/midi';
@@ -21,18 +22,54 @@ async function start() {
   player.previewSettings(Profile.Win31, MapperMode.Auto, false);
   document.addEventListener('pointerdown', () => player.out.start(), true);
   open.disabled = false;
+  const album = document.querySelector<HTMLSelectElement>('#album')!;
+  const choices = new Map<string, (typeof SAMPLES)[number]['songs'][number]>();
+  for (const folder of SAMPLES) {
+    const group = document.createElement('optgroup');
+    group.label = folder.title;
+    for (const track of folder.songs) {
+      choices.set(track.url, track);
+      group.append(new Option(track.name.replace(/\.mid$/i, ''), track.url));
+    }
+    album.append(group);
+  }
+  if (!choices.size) throw new Error('Missing MIDI album');
+  album.options[0].text = SAMPLES.length === 1 ? SAMPLES[0].title + ' ▾' : 'Albums';
+  album.disabled = false;
+  album.onchange = async () => {
+    if (!album.value) return;
+    const track = choices.get(album.value);
+    if (!track) throw new Error('Unknown album track');
+    album.disabled = open.disabled = true;
+    try {
+      const response = await fetch(track.url);
+      if (!response.ok) throw new Error("Can't load " + track.name);
+      const settings = { ...track.preset };
+      // The offline player has no GM soundfont download. Offer the built-in FM synth.
+      const needsFont = settings.profile === Profile.Win98 && !player.soundFont;
+      if (needsFont) settings.profile = Profile.Win95;
+      await player.open(track.name, new Uint8Array(await response.arrayBuffer()), settings);
+      if (needsFont) player.flash('No GM.SF2 · using Win 95');
+      synth.value = String(player.profile);
+    } catch (error) {
+      player.flash(String(error));
+    } finally {
+      album.disabled = open.disabled = false;
+      album.value = '';
+    }
+  };
   open.onclick = () => picker.click();
   picker.onchange = async () => {
     const file = picker.files?.[0];
     if (!file) return;
     picker.value = '';
-    open.disabled = true;
+    album.disabled = open.disabled = true;
     try {
       await player.open(file.name, new Uint8Array(await file.arrayBuffer()));
     } catch (error) {
       player.flash(String(error));
     } finally {
-      open.disabled = false;
+      album.disabled = open.disabled = false;
     }
   };
   play.onclick = () => player.togglePlay();
