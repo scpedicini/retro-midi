@@ -15,14 +15,26 @@ button:disabled { opacity:.5 }
 input { width:100%; accent-color:currentColor }
 output { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:90vw }
 small { font-size:4vw }
+dialog { max-width:90vw; background:#070b0b; color:inherit; font:inherit; border:3px double; padding:3vw; text-align:center }
+dialog::backdrop { background:#000b }
+dialog p { margin:.4em 0; overflow-wrap:anywhere }
+dialog button { margin-top:1vh }
 </style>
 <body>
-<header>♫ RetroMIDI <select aria-label="Synthesizer"><option value="2" hidden disabled>Win 98</option><option value="0" selected>Win 3.1</option><option value="1">Win 95</option><option value="4">Speaker</option></select></header>
+<header>♫ RetroMIDI <select aria-label="Synthesizer" disabled><option value="0" selected>Win 3.1</option><option value="1">Win 95</option><option value="2">Win 98</option><option value="4">Speaker</option></select></header>
 <select id="album" aria-label="Album tracks" disabled><option value="">Choose a track…</option></select>
 <output>Loading player…</output>
 <input type="range" aria-label="Position" min="0" max="1" value="0" step="0.1" disabled>
 <small>00:00 / 00:00</small>
 <section><button disabled>Open</button><button disabled>Play</button><button disabled>Stop</button></section>
 <input hidden type="file" accept=".mid,.midi,.rmi,.kar,.smf">
+<dialog aria-label="Windows 98">
+Windows 98
+<p>Choose GM.SF2 or GM.DLS</p>
+<input hidden type="file" accept=".sf2,.dls" aria-label="Sound bank">
+<button>Load bank</button>
+<button>Use Win 95</button>
+<button>Cancel</button>
+</dialog>
 <script type="module" src="./src/den.ts"></script>
 </body></html>
