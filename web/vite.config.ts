@@ -108,7 +108,9 @@ export default defineConfig(({ command, mode }) => ({
   },
   worker: { format: 'es' },
   build: {
+    ...(mode === "den" ? { outDir: "dist-den", copyPublicDir: false } : {}),
     rolldownOptions: {
+      input: mode === "den" ? "den.html" : ["index.html", "den.html"],
       output: {
         // Keep spaces and uppercase extensions in the displayed names, out of deploy asset paths.
         assetFileNames({ names }) {
