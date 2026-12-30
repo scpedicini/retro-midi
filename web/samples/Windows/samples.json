@@ -1,0 +1,7 @@
+{
+  "songs": {
+    "CANYON.MID": { "hardware": "3.1", "speakers": false, "mapper": "auto" },
+    "CLOUDS.MID": { "hardware": "3.1", "speakers": false, "mapper": "auto" },
+    "PASSPORT.MID": { "hardware": "3.1", "speakers": false, "mapper": "auto" }
+  }
+}
