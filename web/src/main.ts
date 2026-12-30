@@ -1,4 +1,6 @@
 import { boot } from './boot';
+import { SAMPLES } from './samples';
+import { songAt } from './slug';
 import { App } from './ui/app';
 
 // Files dropped while the engines are still loading are opened once they're ready.
@@ -16,7 +18,10 @@ const model = await boot();
 document.removeEventListener('dragover', holdDrag);
 document.removeEventListener('drop', holdDrop);
 const app = new App(model);
+// /canyon plays CANYON.MID (Caddy serves this page there). A file dropped meanwhile comes first.
+const linked = songAt(location.pathname, SAMPLES);
 if (early) app.openFiles(early);
+else if (linked) void app.openSample(linked);
 // For the browser tests.
 (window as unknown as { retromidi: unknown }).retromidi = { model, app };
 document.body.dataset.ready = 'true';

@@ -4,6 +4,7 @@
   "type": "module",
   "packageManager": "pnpm@10.34.7",
   "scripts": {
+    "build:den": "vite build --mode den --base ./ && cp public/favicon* public/apple-touch-icon.png dist-den/ && cp -R engines/dist/licenses dist-den/ && cp ../LICENSE dist-den/",
     "engines": "engines/build.sh",
     "dev": "SSL=1 vite",
     "build": "vite build && cp -R engines/dist/licenses dist/",

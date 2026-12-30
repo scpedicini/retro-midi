@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>RetroMIDI</title>
+<style>
+* { box-sizing:border-box }
+body { margin:0; height:100vh; display:grid; gap:1vh; padding:3vh 4vw; background:#070b0b; color:#c9eaff; font:bold 5vw monospace; text-shadow:0 0 6px currentColor }
+body[data-machine=apple2] { color:#73ff95 }
+body[data-machine^=pcjr] { color:#fcf6df }
+select { min-width:0; max-width:92vw }
+header,section { display:flex; gap:3vw; align-items:center; justify-content:space-between }
+button,select { font:inherit; color:inherit; background:#091010; border:3px solid; padding:1.5vw; flex:1 }
+button:hover,button:focus-visible { background:#354544 }
+button:disabled { opacity:.5 }
+input { width:100%; accent-color:currentColor }
+output { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:90vw }
+small { font-size:4vw }
+dialog { max-width:90vw; background:#070b0b; color:inherit; font:inherit; border:3px double; padding:3vw; text-align:center }
+dialog::backdrop { background:#000b }
+dialog p { margin:.4em 0; overflow-wrap:anywhere }
+dialog button { margin-top:1vh }
+</style>
+<body>
+<header>♫ RetroMIDI <select aria-label="Synthesizer" disabled><option value="0" selected>Win 3.1</option><option value="1">Win 95</option><option value="2">Win 98</option><option value="4">Speaker</option></select></header>
+<select id="album" aria-label="Album tracks" disabled><option value="">Choose a track…</option></select>
+<output>Loading player…</output>
+<input type="range" aria-label="Position" min="0" max="1" value="0" step="0.1" disabled>
+<small>00:00 / 00:00</small>
+<section><button disabled>Open</button><button disabled>Play</button><button disabled>Stop</button></section>
+<input hidden type="file" accept=".mid,.midi,.rmi,.kar,.smf">
+<dialog aria-label="Windows 98">
+Windows 98
+<p>Choose GM.SF2 or GM.DLS</p>
+<input hidden type="file" accept=".sf2,.dls" aria-label="Sound bank">
+<button>Load bank</button>
+<button>Use Win 95</button>
+<button>Cancel</button>
+</dialog>
+<script type="module" src="./src/den.ts"></script>
+</body></html>

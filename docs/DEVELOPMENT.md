@@ -231,6 +231,11 @@ The player accepts .mid, .midi, .rmi, .kar and .smf files. It sorts filenames in
 and [the supported settings](../web/src/samples.ts). Listed filenames must match exactly.
 Unlisted tracks follow the listed ones and use the player's current settings.
 
+Each song has a link that opens and plays it: the filename without its extension, in lowercase, with
+dashes for everything but letters and digits. `Dunes and Saloons.MID` is `/dunes-and-saloons`. Names
+must stay unique across albums (a unit test checks). The site's Caddy block serves the page at these
+addresses. If the browser blocks sound until a click, the player says so and starts on the first one.
+
 A text file next to the songs (.nfo, .txt or .diz) appears after them and opens in Notepad when
 double-clicked. Save it as UTF-8 and keep to the characters of IBM code page 437 (letters, the
 shade and block characters, line drawing), at most 80 columns wide: Notepad draws it in an 8x16
