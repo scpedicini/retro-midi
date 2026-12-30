@@ -392,13 +392,20 @@ jobs:
             fi
           done < "$BUILD_DIR/_own-assets"
 
-          # The stable-name files (icons, share images): found, cached a day, never immutable.
+          # HTML pages reference hashed bundles and must always be fresh.
+          # Other stable-name files (icons, share images) cache for a day.
           while IFS= read -r f; do
             read -r code cc _ < <(probe "/$f?cb=$cb")
-            if [ "$code" = 200 ] && [[ ",$cc," =~ ,max-age=86400, ]] && [[ "$cc" != *immutable* ]]; then
+            if [[ "$f" == *.html ]]; then
+              if [ "$code" = 200 ] && [[ "$cc" == no-store* ]]; then
+                echo "ok   /$f is 200, no-store"
+              else
+                err "/$f returned $code with Cache-Control '$cc', expected 200 no-store"
+              fi
+            elif [ "$code" = 200 ] && [[ ",$cc," =~ ,max-age=86400, ]] && [[ "$cc" != *immutable* ]]; then
               echo "ok   /$f is 200, max-age=86400"; else
               err "/$f returned $code with Cache-Control '$cc', expected 200 max-age=86400 (not immutable)"; fi
-          done < <(find "$BUILD_DIR" -maxdepth 1 -type f ! -name index.html ! -name '_*' -printf '%f\n')
+          done < <(find "$BUILD_DIR" -maxdepth 1 -type f ! -name '_*' -printf '%f\n')
 
           # A missing file is a real 404 that says no-store. No header at all isn't enough:
           # Cloudflare keeps a 404 without one for a few minutes. (The Caddy block's
