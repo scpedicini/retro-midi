@@ -23,13 +23,12 @@ export function voiceLine(p: Profile): string {
     'Single-voice square wave, mono'][p];
 }
 
-/** Fixed gain for the Sound Canvas and the PC speaker. The Windows modes reduce this gain for loud songs. */
+/** Default gain outside the bundled albums. The Windows modes reduce it for loud songs. */
 export function maxGain(p: Profile): number {
   return [6.0, 2.2, 1.1, 1.8, 1.0][p];
 }
 
-/** Plays every song at maxGain, with no level to measure. A speaker driven by one bit has a
- *  single loudness. */
+/** Unmeasured files play at a fixed gain on these devices. */
 export const hasFixedLevel = (p: Profile) => p === Profile.SoundCanvas || p === Profile.PCSpeaker;
 
 export const isMono = (p: Profile) => p === Profile.Win31 || p === Profile.PCSpeaker;

@@ -1,9 +1,11 @@
 import { CanvasEngine, Device } from '../core/canvas';
 import { MIDIFile, type MapperMode } from '../core/midi';
+import { Profile } from '../core/profile';
+import { PlaybackBlocks } from './playback-blocks';
 import type { ROMs } from '../store/roms';
 
 type Command = { type: 'boot'; roms: ROMs } |
-  { type: 'start'; file: Uint8Array; mapper: MapperMode; position: number; credits: number; port: MessagePort };
+  { type: 'start'; file: Uint8Array; mapper: MapperMode; position: number; gain: number | null; credits: number; port: MessagePort };
 
 const yieldChannel = new MessageChannel();
 let device: Device;
@@ -18,10 +20,11 @@ self.onmessage = async ({ data }: MessageEvent<Command>) => {
     }
     return;
   }
-  const { file, mapper, position } = data;
+  const { file, mapper, position, gain } = data;
   current?.close();
   const port = current = data.port;
   let engine: CanvasEngine | undefined;
+  let blocks: PlaybackBlocks | undefined;
   let credits = data.credits;
   let pumping = true;
   let ended = false;
@@ -35,12 +38,10 @@ self.onmessage = async ({ data }: MessageEvent<Command>) => {
       engine ??= new CanvasEngine(device, new MIDIFile(file), mapper, position);
       // Yield between blocks so a new seek can supersede a long chase.
       if (engine.prepare(8)) {
-        const n = engine.render(2048);
-        const pcm = new Float32Array(n * 2);
-        pcm.set(engine.left().subarray(0, n));
-        pcm.set(engine.right().subarray(0, n), n);
-        ended = n < 2048;
-        port.postMessage({ pcm, ended }, [pcm.buffer]);
+        blocks ??= new PlaybackBlocks(engine, Profile.SoundCanvas, gain);
+        const block = blocks.next();
+        ended = block.ended;
+        port.postMessage({ pcm: block.pcm, ended }, [block.pcm.buffer]);
         credits--;
       }
       pumping = credits > 0 && !ended;

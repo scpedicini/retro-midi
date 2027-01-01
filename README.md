@@ -63,9 +63,11 @@ Drag a `.mid`, `.midi`, `.rmi` or `.kar` file onto the window. You can switch ha
 - File > Export WAV renders the song with the selected hardware, mapper and speaker settings.
 - The ▲ button in the title bar switches between 2x and 3x pixels.
 
-The Sound Canvas and the PC speaker play at a fixed gain. In the Windows modes, the Mac app measures the loudest moment before playback and remembers the result. WAV export also uses a single volume setting for the whole song.
+On the Mac, Sound Canvas and the PC speaker play at a fixed gain. In the Windows modes, the app measures the loudest moment before playback and remembers the result. WAV export also uses a single volume setting for the whole song.
 
-The web player starts without scanning the song. Bundled tracks come with levels measured for their presets. For other files or settings, the player looks about 46 ms ahead and lowers the volume when a louder passage would exceed the peak target. Earlier passages can sound louder than in the WAV export.
+The web player starts without scanning the song. For the bundled albums, it matches loudness across all five devices and gently limits brief peaks. Web WAV exports use the same adjustment.
+
+For other files or settings, the web player uses fixed gain on Sound Canvas and the PC speaker. In the Windows modes it looks about 46 ms ahead and lowers the volume when a louder passage would exceed the peak target. Earlier passages can sound louder than in the WAV export.
 
 ## Build from source
 

@@ -2,7 +2,7 @@
 import type { Profile } from '../core/profile';
 
 export type ToWorklet =
-  | { type: 'load'; seq: number; profile: Profile; gain: number;
+  | { type: 'load'; seq: number; profile: Profile;
       position: number; duration: number; stream: MessagePort; playing: boolean }
   | { type: 'clear'; seq: number }
   | { type: 'playing'; seq: number; playing: boolean }
