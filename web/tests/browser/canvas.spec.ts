@@ -81,3 +81,35 @@ test('Sound Canvas downloads once, exports on a fresh worker, seeks and switches
   await page.keyboard.press('4');
   await expect.poll(() => look(page)).toMatchObject({ state: 'playing', playing: 3 });
 });
+
+test('the same album song keeps its measured gain when switching through all five devices', async ({ page, browserName }) => {
+  const sf = process.env.RETROMIDI_SF2;
+  test.skip(browserName !== 'chromium' || !archive || !sf, 'requires the local reference banks and Chromium');
+  await page.route(source, route => route.fulfill({ body: archive! }));
+  await openApp(page, 'discombobulation', route => route.fulfill({ path: sf! }));
+  for (const profile of [1, 3, 2, 4, 0, 3]) {
+    await page.keyboard.press(String(profile + 1));
+    await expect.poll(() => look(page), { timeout: 30000 }).toMatchObject({ playing: profile });
+    const audio = await page.evaluate(async () => {
+      const m = (window as any).retromidi.model;
+      const meter = m.out.ctx.createAnalyser();
+      m.out.node.connect(meter);
+      const samples = new Float32Array(meter.fftSize);
+      m.seek(14);
+      let sum = 0, count = 0;
+      const deadline = performance.now() + 10000;
+      while (m.position < 16.5 && performance.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 40));
+        if (m.position < 14.5) continue;
+        meter.getFloatTimeDomainData(samples);
+        for (const v of samples) sum += v * v;
+        count += samples.length;
+      }
+      m.out.node.disconnect(meter);
+      return { db: 10 * Math.log10(sum / count), gain: m.out.lastLoad.gain, gaps: m.out.underruns };
+    });
+    expect(audio.gain).toBeGreaterThan(0);
+    expect(audio.db).toBeGreaterThan(-24);
+    expect(audio.gaps).toBe(0);
+  }
+});

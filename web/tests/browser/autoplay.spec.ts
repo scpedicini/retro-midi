@@ -63,3 +63,16 @@ test.describe('on a touch screen', () => {
     await startsPlaying(box);
   });
 });
+
+test('the Discombobulation short link opens the level-matched Win95 version', async ({ page }) => {
+  const box = await openWithoutGesture(page, '/discombobulation');
+  await page.mouse.click(4, 4);
+  await startsPlaying(box);
+  const song = await page.evaluate(() => {
+    const { model } = (window as any).retromidi;
+    return { name: model.fileName, profile: model.out.loadedProfile, gain: model.out.lastLoad.gain };
+  });
+  expect(song.name).toBe('DISCOMBOBULATION STATION.MID');
+  expect(song.profile).toBe(1);
+  expect(song.gain).toBeGreaterThan(2.2);
+});

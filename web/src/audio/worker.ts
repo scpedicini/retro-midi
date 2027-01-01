@@ -7,7 +7,7 @@ import type { Profile } from '../core/profile';
 
 export type WorkerTask =
   | { type: 'export'; id: number; file: Uint8Array; profile: Profile; mapper: MapperMode; cheapSpeakers: boolean;
-      roms?: ROMs }
+      roms?: ROMs; albumGain?: number | null }
   | { type: 'checkFont'; id: number; bytes: Uint8Array };
 
 export type ToWorker =
@@ -66,7 +66,7 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
       canvas = new CanvasEngine(await Device.boot(m.roms), midi, m.mapper);
     }
     const { wav } = renderWav(E, midi, m.profile, m.mapper, m.cheapSpeakers, hasSoundFont, undefined,
-      done => postRaw({ type: 'progress', id: m.id, done }), canvas);
+      done => postRaw({ type: 'progress', id: m.id, done }), canvas, m.albumGain);
     post({ type: 'result', id: m.id, wav }, [wav.buffer]);
   } catch (err) {
     post({ type: 'result', id: m.id, error: message(err) });

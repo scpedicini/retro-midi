@@ -29,6 +29,7 @@ export interface Preset {
 
 export interface Sample {
   name: string;
+  alias?: string;
   url: string;
   preset: Preset;
 }
@@ -48,7 +49,7 @@ export interface SampleFolder {
 
 export interface Manifest {
   title?: string;
-  songs?: Record<string, { hardware?: string; speakers?: boolean; mapper?: string }>;
+  songs?: Record<string, { hardware?: string; speakers?: boolean; mapper?: string; alias?: string }>;
 }
 
 const HARDWARE: Record<string, Profile> = {
@@ -81,7 +82,7 @@ export function sampleFolder(files: Record<string, string>, manifest: Manifest =
       if (typeof s.speakers !== 'boolean') throw new Error(`${name}: speakers must be true or false`);
       preset.speakers = s.speakers;
     }
-    return { name, url, preset };
+    return { name, url, preset, alias: s.alias };
   });
   const rest = [...byName.keys()].filter(n => !manifest.songs?.[n]).sort(order.compare);
   for (const name of rest) songs.push({ name, url: byName.get(name)!, preset: {} });

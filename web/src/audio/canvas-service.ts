@@ -28,7 +28,7 @@ export class CanvasService {
   }
 
   // Each generation has a private channel. Nothing is dispatched until Play.
-  connect(file: Uint8Array, mapper: MapperMode, position: number): MessagePort {
+  connect(file: Uint8Array, mapper: MapperMode, position: number, gain: number | null): MessagePort {
     this.pending?.close();
     const { port1, port2 } = new MessageChannel();
     this.pending = port1;
@@ -40,7 +40,7 @@ export class CanvasService {
         this.live = this.spare;
         this.spare = undefined;
       }
-      this.live!.postMessage({ type: 'start', file, mapper, position, credits, port: port1 }, [port1]);
+      this.live!.postMessage({ type: 'start', file, mapper, position, gain, credits, port: port1 }, [port1]);
       void this.warm().catch(() => { /* Rapid restarts reuse the live device. */ });
     };
     return port2;

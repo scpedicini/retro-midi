@@ -3,7 +3,7 @@
 // without ever opening an AudioContext. The synth still works in small blocks.
 import createEngines, { type Engines } from '../../engines/dist/engines.mjs';
 import type { MapperMode } from '../core/midi';
-import { Profile } from '../core/profile';
+import type { Profile } from '../core/profile';
 import { SpeakerSim } from '../core/renderer';
 import { toInt16, wavHeader } from '../core/wav';
 import { SAMPLE_RATE, type Source, SynthOutput } from './out';
@@ -72,9 +72,6 @@ export class MediaOut extends SynthOutput {
         if (data.duration !== undefined) this.duration = data.duration;
         const pcm: Float32Array = data.pcm;
         const n = pcm.length / 2, l = pcm.subarray(0, n), r = pcm.subarray(n);
-        if (source.profile === Profile.SoundCanvas) {
-          for (let i = 0; i < pcm.length; i++) pcm[i] *= source.gain!;
-        }
         if (this.speakers) (this.filter ??= new SpeakerSim(this.E)).process(l, r, n);
         const samples = new Int16Array(pcm.length);
         for (let i = 0; i < n; i++) {

@@ -13,6 +13,12 @@ export const SHORTEST_SLICE = 12.0;
 /** Slices per song. Fixed rather than one per core, so every machine measures the same level. */
 export const SLICES = 8;
 
+// Bundled renders are measured at unity, before the playback limiter.
+// Cap boosts at +12 dB relative to ordinary playback even for very sparse files.
+export function albumGain(profile: Profile, lufs: number): number {
+  return Math.min(10 ** ((-16 - lufs) / 20), maxGain(profile) * 4);
+}
+
 export function songGain(profile: Profile, peak: number): number {
   const mg = f(maxGain(profile));
   return f(peak * mg) > CEILING ? f(CEILING / peak) : mg;

@@ -4,16 +4,15 @@ import { loadROMs, saveROMs, verifyROMs, type ROMs } from './store/roms';
 import type { MediaOut } from './audio/media-out';
 import type { AudioOut } from './audio/out';
 import { WorkerPool } from './audio/pool';
-import { songGain } from './core/level';
+import { albumGain } from './core/level';
 import { MapperMode, MIDIFile } from './core/midi';
-import { hasFixedLevel, maxGain, Profile, shortName } from './core/profile';
+import { Profile, shortName } from './core/profile';
 import { settings } from './store/settings';
 import { FontDownload, saveSoundFont, SOUND_FONT_SOURCES, type SoundFont, sha256Hex } from './store/soundfont';
 import type { Preset } from './samples';
 
 export type State = 'empty' | 'stopped' | 'playing' | 'paused';
 
-const LOWERED_TEXT = 'Volume lowered';
 const LOADING_FONT_TEXT = 'Loading GM.SF2...';
 const NEEDS_FONT_TEXT = 'Windows 98 mode needs GM.SF2: use File > Locate GM.SF2...';
 
@@ -36,7 +35,6 @@ export class PlayerModel {
   /** The download of GM.SF2 while it runs (how far it has got). */
   fontDownload: FontDownload | null = null;
   private fontFetch: Promise<string | null> | null = null;
-  private announced: string | null = null;
 
   constructor(readonly out: AudioOut | MediaOut, readonly pool: WorkerPool) {
     this.profile = clampEnum(settings.int('profile', Profile.Win31), 4) as Profile;
@@ -152,7 +150,6 @@ export class PlayerModel {
     this.fileName = name.toUpperCase();
     this.baseName = name.replace(/\.[^.]*$/, '') || 'song';
     this.fileDigest = digest;
-    this.announced = null;
     this.rebuild(0, 'playing');
   }
 
@@ -171,9 +168,11 @@ export class PlayerModel {
   }
 
   // Only use a bundled measurement for the exact MIDI, arrangement, device and sound bank.
-  private levelKey(m: MIDIFile) {
+  private albumGain(m: MIDIFile) {
     const font = this.profile === Profile.Win98 ? this.soundFont?.id : '';
-    return [this.fileDigest, this.profile, m.resolve(this.mapper, this.profile), font].join('|');
+    const key = [this.fileDigest, this.profile, m.resolve(this.mapper, this.profile), font].join('|');
+    const lufs = (levels as Record<string, number>)[key];
+    return lufs < 0 ? albumGain(this.profile, lufs) : null;
   }
 
   /** Builds the renderer for the current settings (see PlayerModel.rebuild in Player.swift). */
@@ -208,10 +207,7 @@ export class PlayerModel {
       }
       return;
     }
-    const key = this.levelKey(m);
-    const peak = (levels as Record<string, number>)[key];
-    const gain = hasFixedLevel(this.profile) ? maxGain(this.profile)
-      : peak === undefined ? null : songGain(this.profile, peak);
+    const gain = this.albumGain(m);
     const mapper = m.resolve(this.mapper, this.profile);
     this.out.start();
     this.out.setCheapSpeakers(this.cheapSpeakers);
@@ -222,15 +218,6 @@ export class PlayerModel {
     this.pausedAt = pos;
     this.state = next;
     if (this.flashText === LOADING_FONT_TEXT) this.clearFlash();
-    if (this.announced !== key) {
-      this.announced = key;
-      const mg = maxGain(this.profile);
-      if (gain !== null && gain < Math.fround(mg)) {
-        this.flash(`${LOWERED_TEXT} ${(20 * Math.log10(mg / gain)).toFixed(0)} dB: this song would clip`);
-      } else if (this.flashText?.startsWith(LOWERED_TEXT)) {
-        this.clearFlash(); // that notice was about the previous hardware
-      }
-    }
   }
 
   private failed(pos: number, message: string) {
@@ -386,7 +373,7 @@ export class PlayerModel {
     if (this.profile === Profile.SoundCanvas && !this.out.canvas) throw Error('Sound Canvas is starting');
     return this.pool.export(m.smf, this.profile, m.resolve(this.mapper, this.profile), this.cheapSpeakers,
       this.soundFont, progress,
-      this.profile === Profile.SoundCanvas ? this.out.canvas?.roms : undefined);
+      this.profile === Profile.SoundCanvas ? this.out.canvas?.roms : undefined, this.albumGain(m));
   }
 }
 

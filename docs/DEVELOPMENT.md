@@ -37,13 +37,13 @@ a complete set. Both workflows run `scripts/check-no-roms.py` against the unpack
   waits for five blocks before starting and permits up to 44 outstanding blocks. A second worker
   boots a spare. Each seek gets a new channel so queued audio from the old position cannot play.
   Rapid restarts reuse the current device after reset and silent pre-roll. Each export boots a private
-  device. Fixed gain is 1.8× after a 5 Hz DC blocker. See [the plan](PLAN-sc55.md) for measurements.
+  device. Default gain is 1.8× after a 5 Hz DC blocker. See [the plan](PLAN-sc55.md) for measurements.
 
 - The IBM PC speaker is `Sources/CSpeakers/pcspeaker.c`, shared by both builds. It reads the mapped
   MIDI file, chooses one timer divisor per 120 Hz tick (the tune, brief interruptions by other parts, pitch-slide drums),
   counts the 8253 in integers, and runs the 5150's driver and cone at 176.4 kHz before filtering
   down to 44.1 kHz. It uses only integer and double arithmetic with no maths library, so the Mac
-  and WebAssembly builds match. Fixed gain 1.0. The circuit and cone parameters live in
+  and WebAssembly builds match. Default gain 1.0. The circuit and cone parameters live in
   `scripts/pcspeaker-model.py`, which writes `Sources/CSpeakers/pcspeaker_model.h`; after changing
   one, run `python3 -I scripts/pcspeaker-model.py`, rebuild both, and refresh the goldens. See
   [the plan](PLAN-pc-speaker.md) for where each number comes from.
@@ -115,12 +115,28 @@ Twelve groups can be in flight, about 557 ms at 44.1 kHz. The player requests mo
 Sound Canvas has its own worker and larger reserve. Pause and the speaker switch act in the worklet.
 A seek replaces the message channel so queued audio from the old position cannot play.
 
-The Windows presets use offline peaks from `web/src/album-levels.json`, keyed by MIDI digest, hardware,
-resolved mapper and (for Windows 98) sound font digest. From `web/`, run
-`UPDATE_ALBUM_LEVELS=1 RETROMIDI_SF2=/path/to/gm.sf2 pnpm test tests/unit/album-levels.test.ts`
-with the reference bank after changing the songs, presets or synthesizers. The test checks these levels
-without writing by default. Other combinations use one block of lookahead and reduce gain as needed.
-Export still measures the whole song for a constant gain.
+Bundled tracks have a separate integrated loudness measurement for each of the five devices. The player
+looks up the MIDI digest, hardware, resolved mapper and (for Windows 98) sound font digest in
+`web/src/album-levels.json`. Values are LUFS at unity gain, measured at 44.1 kHz in the same
+128-frame calls used for playback. After changing songs, presets or synthesizers, run this
+from `web/` with the reference bank and verified SC-55 v1.21 ROMs.
+
+```sh
+UPDATE_ALBUM_LEVELS=1 RETROMIDI_SF2=/path/to/gm.sf2 RETROMIDI_SC55_ROMS=/path/to/sc55 \
+  pnpm test tests/unit/album-levels.test.ts
+```
+
+By default the test checks the table without writing. Without the sound bank or ROMs it
+still checks that each track has a measurement for the missing device. A refresh without
+ROMs keeps existing Sound Canvas measurements and fails if a new track needs one.
+
+Playback and WAV export aim for −16 LUFS with one gain setting per render. A stereo limiter
+looks ahead 128 frames and eases back over a 60 ms time constant after a peak. The sample
+ceiling before the optional speaker effect is 0.8, or 0.68 for Sound Canvas to allow for higher
+intersample peaks. The synth workers apply the gain once, before the worklet or media element.
+For files and settings without a matching measurement, Sound Canvas and the PC speaker use
+fixed gain. Windows playback keeps the original one-block lookahead and downward adjustments,
+and export measures the peak over the whole song.
 
 For on-device counters add `?audioDebug` to the URL. The readout is local and updates once a
 second. Stream gaps count times the worklet ran out of PCM since the last load or seek. Output
@@ -232,9 +248,11 @@ and [the supported settings](../web/src/samples.ts). Listed filenames must match
 Unlisted tracks follow the listed ones and use the player's current settings.
 
 Each song has a link that opens and plays it: the filename without its extension, in lowercase, with
-dashes for everything but letters and digits. `Dunes and Saloons.MID` is `/dunes-and-saloons`. Names
-must stay unique across albums (a unit test checks). The site's Caddy block serves the page at these
-addresses. If the browser blocks sound until a click, the player says so and starts on the first one.
+dashes for everything but letters and digits. `Dunes and Saloons.MID` is `/dunes-and-saloons`. Add
+`"alias": "discombobulation"` to a song in `samples.json` to give it a second link at
+`/discombobulation`. Links must stay unique across albums (a unit test checks).
+The site's Caddy block serves the page at these addresses. If the browser blocks sound until a
+click, the player says so and starts on the first one.
 
 A text file next to the songs (.nfo, .txt or .diz) appears after them and opens in Notepad when
 double-clicked. Save it as UTF-8 and keep to the characters of IBM code page 437 (letters, the
@@ -300,7 +318,3 @@ To roll back, push an older commit that has the web version and this workflow:
 
 - On a browser window under about 280 pixels tall, the About box and the Windows 98 prompt are taller
   than the window even at 1x, so their buttons are cut off (Escape still closes them).
-
-- When a sound font and a song are dropped together and the font couldn't be stored (or couldn't be
-  read), the status bar says so, but a "Volume lowered" notice for a loud song can replace that
-  message a moment later.

@@ -1,5 +1,6 @@
 // Song links such as /canyon (src/slug.ts).
 import { expect, test } from 'vitest';
+import { Profile } from '../../src/core/profile';
 import { SAMPLES } from '../../src/samples';
 import { slug, songAt } from '../../src/slug';
 
@@ -10,8 +11,15 @@ test('song links find their songs', () => {
   for (const path of ['/', '/index.html', '/nope']) expect(songAt(path, SAMPLES)).toBeUndefined();
 });
 
-test('every bundled song has a link of its own', () => {
-  const all = SAMPLES.flatMap(a => a.songs).map(s => slug(s.name));
+test('the short link opens Discombobulation Station with its Windows 95 preset', () => {
+  const song = songAt('/discombobulation', SAMPLES);
+  expect(song).toMatchObject({ name: 'Discombobulation Station.MID', preset: { profile: Profile.Win95 } });
+  expect(song).toBe(songAt('/discombobulation-station', SAMPLES));
+});
+
+test('bundled song links and aliases are unique', () => {
+  const songs = SAMPLES.flatMap(a => a.songs);
+  const all = songs.flatMap(s => s.alias === undefined ? [slug(s.name)] : [slug(s.name), s.alias]);
   expect(new Set(all).size).toBe(all.length);
   for (const s of all) expect(s).toMatch(/^[a-z0-9-]+$/); // what the Caddy rule lets through
 });

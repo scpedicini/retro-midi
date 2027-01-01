@@ -111,9 +111,9 @@ export class WorkerPool {
 
   /** Renders a song to WAV bytes. */
   export(file: Uint8Array, profile: Profile, mapper: MapperMode, cheapSpeakers: boolean,
-    font: SoundFont | null, progress: (done: number) => void, roms?: ROMs): Promise<Uint8Array> {
+    font: SoundFont | null, progress: (done: number) => void, roms?: ROMs, albumGain?: number | null): Promise<Uint8Array> {
     return new Promise((resolve, reject) => this.enqueue({
-      body: { type: 'export', file, profile, mapper, cheapSpeakers, roms },
+      body: { type: 'export', file, profile, mapper, cheapSpeakers, roms, albumGain },
       font: profile === Profile.Win98 ? font : undefined,
       progress,
       done: m => (m.wav ? resolve(m.wav) : reject(new Error(m.error ?? 'Export failed'))),

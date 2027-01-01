@@ -64,7 +64,7 @@ class RetroMIDIProcessor extends AudioWorkletProcessor {
         try {
           const engine = new PCMStream(m.stream, m.position, m.duration,
             message => this.post({ type: 'streamError', gen: this.gen, message }), m.profile !== Profile.SoundCanvas);
-          this.swap(new Renderer(E, engine, m.profile, m.gain), m.playing);
+          this.swap(new Renderer(E, engine, m.profile, 1), m.playing);
           this.gen = m.seq;
         } catch (e) {
           error = e instanceof Error ? e.message : String(e);

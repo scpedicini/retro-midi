@@ -27,7 +27,7 @@ export class SynthOutput {
     const { file, mapper, profile, gain } = source;
     if (profile === Profile.SoundCanvas) {
       this.synth.postMessage({ type: 'stop' } satisfies Command);
-      return this.canvas!.connect(file, mapper, position);
+      return this.canvas!.connect(file, mapper, position, gain);
     }
     const { port1, port2 } = new MessageChannel();
     this.synth.postMessage({ type: 'start', file, mapper, profile, gain, position, port: port1 } satisfies Command, [port1]);
@@ -113,7 +113,7 @@ export class AudioOut extends SynthOutput {
     this.lastLoad = { seq, file, mapper, profile, gain };
     const result = new Promise<string | null>(resolve => this.loadErrors.set(seq, resolve));
     const stream = this.connect(this.lastLoad, position);
-    this.send({ type: 'load', seq, profile, gain: profile === Profile.SoundCanvas ? gain! : 1,
+    this.send({ type: 'load', seq, profile,
       position, duration, stream, playing }, [stream]);
     return result;
   }

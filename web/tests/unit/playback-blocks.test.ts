@@ -65,3 +65,27 @@ test('unmeasured songs ease down ahead of a peak and keep that gain through quie
   expect(blocks.next().pcm[0]).toBe(first[2047]);
   expect(blocks.next().ended).toBe(true);
 });
+
+test('album limiting anticipates a stereo peak across blocks and releases back to the song gain', () => {
+  const l = new Float32Array(128).fill(0.1), r = new Float32Array(128);
+  let chunk = 0;
+  const blocks = new PlaybackBlocks({
+    position: 0, duration: 1,
+    render() {
+      r.fill(0.2);
+      if (chunk === 16) r[0] = -1;
+      return chunk++ < 200 ? 128 : 0;
+    },
+    left: () => l, right: () => r, seek() {}, free() {},
+  }, Profile.Win95, 3);
+  const a = blocks.next().pcm, b = blocks.next().pcm;
+  expect(a[0]).toBeCloseTo(0.3);
+  expect(a[2047]).toBeCloseTo(0.08);
+  expect(a[4095]).toBeCloseTo(0.16);
+  expect(b[2048]).toBe(-CEILING);
+  expect(b[0]).toBeCloseTo(0.08);
+  expect(b[2047]).toBeGreaterThan(b[0]);
+  let last = blocks.next();
+  while (!last.ended) last = blocks.next();
+  expect(last.pcm.at(-1)).toBeCloseTo(0.6);
+});
