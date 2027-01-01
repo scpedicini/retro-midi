@@ -11,9 +11,9 @@ test('song links find their songs', () => {
   for (const path of ['/', '/index.html', '/nope']) expect(songAt(path, SAMPLES)).toBeUndefined();
 });
 
-test('the short link opens Discombobulation Station with its Windows 95 preset', () => {
+test('the short link opens Discombobulation Station with its Windows 3.1 preset', () => {
   const song = songAt('/discombobulation', SAMPLES);
-  expect(song).toMatchObject({ name: 'Discombobulation Station.MID', preset: { profile: Profile.Win95 } });
+  expect(song).toMatchObject({ name: 'Discombobulation Station.MID', preset: { profile: Profile.Win31 } });
   expect(song).toBe(songAt('/discombobulation-station', SAMPLES));
 });
 
